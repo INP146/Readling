@@ -92,6 +92,40 @@
     [self waitForExpectations:@[[self expectationForPredicate:gone evaluatedWithObject:card handler:nil]] timeout:3];
 }
 
+/// A long press that slides on selects whole words, as elsewhere in iOS, and keeps them when the finger lifts mid-word:
+/// UIKit used to cut the selection down to the character under the finger just after the lift. Several drags from the
+/// same word stop at different points; wherever one selection is a prefix of another, the longer one must go on with a
+/// non-letter there, or the shorter one ended inside a word.
+- (void)testSlideKeepsWholeWords {
+    _app = [[XCUIApplication alloc] init];
+    _app.launchArguments = @[@"-freshLibrary", @"-readerPageTurn", @"scroll", @"-readerTipSeen", @"YES",
+                             @"-translationEngine", @"stub", @"-translationAutomatic", @"YES"];
+    [_app launch];
+    [[_app.buttons matchingPredicate:[NSPredicate predicateWithFormat:@"identifier BEGINSWITH 'book-'"]].firstMatch tap];
+    [NSThread sleepForTimeInterval:2];
+    XCUIElement *translation = [_app descendantsMatchingType:XCUIElementTypeAny][@"translation"];
+    XCUIElement *card = [_app descendantsMatchingType:XCUIElementTypeAny][@"lookup-card"];
+    NSPredicate *gone = [NSPredicate predicateWithFormat:@"exists == NO"];
+    NSMutableArray<NSString *> *selections = [NSMutableArray array];
+    for (NSNumber *end in @[@0.47, @0.53, @0.58, @0.63, @0.7]) {
+        [[self at:0.12 y:0.5] pressForDuration:1.0 thenDragToCoordinate:[self at:end.doubleValue y:0.5]
+                                  withVelocity:200 thenHoldForDuration:0.5];
+        XCTAssertTrue([translation waitForExistenceWithTimeout:3], @"a drag to %@ showed no translation", end);
+        [selections addObject:[[translation.label stringByReplacingOccurrencesOfString:@"译文：" withString:@""]
+                                  stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]];
+        [[self at:0.5 y:0.12] tap];
+        [self waitForExpectations:@[[self expectationForPredicate:gone evaluatedWithObject:card handler:nil]] timeout:3];
+    }
+    for (NSString *shorter in selections) {
+        for (NSString *longer in selections) {
+            if (longer.length <= shorter.length || ![longer hasPrefix:shorter]) continue;
+            unichar next = [longer characterAtIndex:shorter.length];
+            XCTAssertFalse([NSCharacterSet.letterCharacterSet characterIsMember:next],
+                           @"“%@” ends inside a word of “%@” (all: %@)", shorter, longer, selections);
+        }
+    }
+}
+
 /// Long presses a word, expects its card, then taps the selection away and expects the card gone.
 - (void)lookUp:(NSString *)when {
     [self lookUp:when closingAt:[self at:0.4 y:0.4]];

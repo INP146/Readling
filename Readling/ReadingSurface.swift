@@ -813,6 +813,9 @@ final class DeferredTap {
 /// Looks up the native selection once per gesture. Dragging a handle reports the selection once, as it lets go, but
 /// a long press that slides on reports every word it passes and adjusts the selection once more just after the lift,
 /// so a selection made under a finger is looked up when it lifts and the selection has stopped changing.
+/// A long press that slides on selects whole words, as elsewhere in iOS, but on a read-only text view the adjustment
+/// after the lift cuts the selection down to the character under the finger ("as she co" for the "as she could" it
+/// showed), so the selection the finger last saw is put back; dragging a handle afterwards still selects by character.
 /// A finger that starts dragging while a card is open (most likely a handle) closes the card but keeps the selection.
 @MainActor
 final class SelectionLookup {
@@ -824,6 +827,10 @@ final class SelectionLookup {
     private weak var view: UITextView?
     private var pending = false
     private var settle: Task<Void, Never>?
+    /// The last selection reported while a finger was down: whole words.
+    private var held: NSRange?
+    /// Putting `held` back, which reports a change of its own.
+    private var restoring = false
     /// A card is showing this selection.
     private var showing = false
     /// The card was closed for a drag, so its closing must not let go of the selection.
@@ -847,6 +854,7 @@ final class SelectionLookup {
     }
 
     func changed(in view: UITextView) {
+        guard !restoring else { return }
         guard view.selectedRange.length > 0 else {
             guard self.view === view else { return }
             self.view = nil
@@ -856,11 +864,14 @@ final class SelectionLookup {
             clear()
             return
         }
+        if self.view !== view { held = nil }
         self.view = view
         if fingers.touching {
             pending = true
+            held = view.selectedRange
             settle?.cancel()
         } else if settle != nil || pending {
+            putBackHeld(in: view) // Straight away, so the selection doesn't flicker; once more as it's looked up.
             lookUpWhenSettled()
         } else {
             lookUp()
@@ -891,8 +902,16 @@ final class SelectionLookup {
 
     func cancel() {
         pending = false
+        held = nil
         settle?.cancel()
         settle = nil
+    }
+
+    private func putBackHeld(in view: UITextView) {
+        guard let held, view.selectedRange != held, NSMaxRange(held) <= view.textStorage.length else { return }
+        restoring = true
+        view.selectedRange = held
+        restoring = false
     }
 
     private func lookUpWhenSettled() {
@@ -906,7 +925,10 @@ final class SelectionLookup {
     }
 
     private func lookUp() {
-        guard let view, let value = ReaderTextTools.selection(for: view.selectedRange, in: view) else { return }
+        guard let view else { return }
+        putBackHeld(in: view)
+        held = nil
+        guard let value = ReaderTextTools.selection(for: view.selectedRange, in: view) else { return }
         showing = true
         hidden = false // Showing again before SwiftUI saw the card close: there is no closing left to skip.
         look(value, view)
