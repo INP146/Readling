@@ -46,6 +46,16 @@ RELEASE_AI_TIMEOUT_SECONDS=600
 - `validate-app.yml`：在 PR 和推送 `main` 时运行，也由发布流程调用。先在 `ubuntu-latest` 上运行 `app_release.py check`（含词典元数据检查）和 `Tools/tests` 全部脚本单元测试，再在 `macos-26` 上运行 `ReadlingTests` 单元测试并编译校验无签名 Release IPA。tag 发布时额外要求 tag 与 `project.pbxproj` 一致且发布说明已完成。
 - `publish-app.yml`：推送 `v*.*.*` tag 时运行。先完整通过 `validate-app.yml`，再在 `macos-26` 上构建 `Readling-<版本>.ipa` 与 `SHA256SUMS`，核对哈希后以 `docs/releases/v<版本>.md` 创建 GitHub Release。正式版设为仓库的 Latest Release（`--latest`）；`-rc*` 标记为预发布（`--prerelease --latest=false`）。已存在的 Release 不覆盖。
 
+**发版前的手动检查**：UI 测试只覆盖跨页选词、点按关闭单词卡和快速翻页。下面这些交互没有自动化测试，改到相关代码的版本要在真机上走一遍：
+
+- 生词本：左右滑动标记掌握、删除，以及撤销
+- 从生词跳回原文，再点“回到我读到的地方”
+- 点空白处切换工具栏；自动阅读（分页与滚动各试一次）
+- 书内搜索后跳转；正文里的书内链接和脚注跳转
+- 导出书籍，存到“文件”
+
+UI 测试依赖私有 API `XCSynthesizedEventRecord`，不可用时会跳过。跳过不等于通过，看测试输出时要确认这些用例确实跑了。
+
 **日常发版**：
 
 ```sh

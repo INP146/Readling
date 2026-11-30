@@ -2,7 +2,7 @@
 
 iOS 英文阅读器（SwiftUI，iOS 26，Xcode 26.3+）。离线 EPUB/TXT 导入、点词查释义（内置 ECDICT 子集）、生词本与间隔复习。
 
-功能现状与已知边界见 `IMPLEMENTATION-HANDOFF.md`。
+功能边界与设计决定分散在 `docs/` 的各份文档里（见下方结构），已知缺口和暂缓的改进见 `docs/TODO.md`。
 
 ## 结构
 - `Readling/` 应用源码
@@ -36,12 +36,13 @@ iOS 英文阅读器（SwiftUI，iOS 26，Xcode 26.3+）。离线 EPUB/TXT 导入
 - `Tools/app_release.py` App 发布（prepare / check / build / post-release），以 `Readling.xcodeproj/project.pbxproj` 为版本唯一事实来源（SemVer，首次发版前为 `0.0.0`），校验 `DataVersion` 迁移链与数据夹具一致，推送 `v*.*.*` tag 后由 `.github/workflows/publish-app.yml` 在 `macos-26` 上跑测试、打未签名 `Readling-<版本>.ipa` 与 `SHA256SUMS` 并创建 GitHub Release
 - `Tools/dictionary_release.py` 词典发布（prepare / check / build / adopt），`Dictionaries/release.json` 记录版本与固定的 ECDICT 数据源，`docs/releases/` 放发布说明；推送 `dict-*` tag 后由 `.github/workflows/publish-dictionaries.yml` 构建并创建 Release。`.env` 的 `RELEASE_AI_PROVIDER=codex|claude` 让两者的 prepare 调用本机 CLI 起草发布说明（`Tools/release_ai.py`，模板见 `.env.example`）。流程见 `docs/release.md`，脚本测试：`python3 -m unittest discover -s Tools/tests`
 - `docs/screenshots/` 模拟器截图
+- `docs/import-export.md` 导入支持与拒绝的范围、安全上限、每本书的存储布局、导出能保证到什么程度
 - `docs/data-versioning.md` 本机数据版本、相邻版本迁移链与后台正文重建的设计与规范
 - `docs/dictionary-design.md` 词典分包、单词卡、下载的设计与实施进度
 - `docs/ai-design.md` AI 层（大模型端点）与各功能的分工
 - `docs/translation-design.md` 查不到时的翻译、可选翻译引擎（用户自带 Key）的设计与实施进度
 - `docs/release.md` App 与词典包的发布流程；`docs/releases/` 各 tag 的发布说明
-- `docs/TODO.md` 暂缓、等条件成熟再做的工程改进
+- `docs/TODO.md` 已知缺口，以及暂缓、等条件成熟再做的改进
 
 ## 构建与测试
 ```sh
@@ -62,6 +63,7 @@ xcodebuild -project Readling.xcodeproj -scheme Readling \
 ## 约定
 - 用中文回答用户。
 - 界面文案为中文，放在 `Localizable.xcstrings`。
+- 文档跟着代码走：改了 `docs/` 或本文件描述的行为、结构或边界，就在同一次提交里改文档；补上 `docs/TODO.md` 里的缺口，就删掉那一项。不另写“交接/现状”汇总文档，这种文档没人维护，很快就过时。
 - 测试按改动范围分级，提交前（或一组改动收尾时）跑一次完整测试：
   - 不碰正文的界面改动（文案、颜色、设置面板、生词本界面等）：构建或单元测试即可
   - 导入/章节构建/持久化/词典：单元测试（改了构建或发布脚本再加 `python3 -m unittest discover -s Tools/tests`）；涉及导入/渲染时注意“渲染字符串与正文逐字一致”的测试
