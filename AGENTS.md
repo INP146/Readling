@@ -6,21 +6,27 @@ iOS 英文阅读器（SwiftUI，iOS 26，Xcode 26.3+）。离线 EPUB/TXT 导入
 
 ## 结构
 - `Readling/` 应用源码
-  - `BookImporter.swift` EPUB/TXT 安全解包（依赖 SPM 包 ZIPFoundation；公式排版依赖 SwiftMath）；`BookBuilder.swift` 从已存原书目录生成章节正文与元数据（导入与迁移后的后台重建共用同一份实现）
-  - `ChapterText.swift` 统一的“纯文本 + 样式区间”章节构建；`HTMLEntities.swift` 实体表
-  - `MathML.swift` 公式：导入时把 MathML 转成 LaTeX 存进章节（书里自带可排版的 TeX 注解就直接用；为 MathJax 准备的书在正文里写 `\( \)`、`\[ \]`、`$$ $$` 包住的 TeX，能排版的也画成公式，单个 `$` 不认），`ReaderMath.swift` 用 SPM 包 SwiftMath 把公式画成行内附件（独占一段时为居中的 display 样式），另有分隔线 `hr` 附件。SwiftMath 固定在 main 的某个提交而不是 tag：最后的 tag 1.7.3（2025-08）不认 `\dfrac`、`\tfrac`、`\operatorname` 等常用命令，之后上游只合 PR 不发版、也没有 CI；升级时挑一个提交，在本地跑上游测试和本项目测试后再换，能排版的公式变了要在迁移步骤里要求重建正文
-  - `ReaderTable.swift` 表格：仍是可查词的文字（每行一段、单元格之间用 tab），按显示宽度选择排版：放得下就用制表位排成网格（数字列右对齐），放不下就让单元格逐行堆叠（行内唯一的制表位放在行尾，靠它换行；iOS 的 TextKit 不认 `NSLayoutManagerDelegate` 对 tab 返回的换行动作）
-  - `LibraryStore.swift` 书库持久化（`library.json` v3 + `books/<uuid>/`）与后台正文重建；`Persistence/` 数据版本与迁移链（`DataVersion.swift`、`Migrator.swift`、`TextRemap.swift`、`Snapshots/`、`Migrations/`）；`DataStatusView.swift` “设置 › 关于 › 数据与升级”与降级拦截页；`SettingsKeys.swift` 全部 UserDefaults 键名
-  - `ReaderView.swift` 阅读页与悬浮的玻璃按钮（轻点正文显示右上关闭、右下菜单，菜单展开为目录/搜索/主题与设置等；“目录”行左右拖动即进度条，按各章字数换算全书位置）；`ReadingSurface.swift` 上下滚动正文（上一章、下一章接在正文上下两端：拉过正文末端后整体移动的是外层 `ReadingStage` 而不是 UITextView，因为 UITextView 的 contentInset/textContainerInset 会被选词时的自动滚动当作可见区域；拉过阈值时震动一下，松手就滚到相邻章节）；`PagedSurface.swift` 分页正文（仿真/覆盖/平移/无动画；每页从上一页结束处起在页面大小的容器里单独排版，装下的就是这一页，显示的也正是这次排版）
-  - `ReaderPanels.swift` 主题与设置 sheet（字体/间距/更多设置在其中推入）、书内搜索；`ReaderStyle.swift` 排版、配色主题、背景纹理
-  - `WordsView.swift` 生词本与复习
-  - `SettingsView.swift` 设置标签页（原生分组列表布局，配色与书架、生词本一致，见 `SettingsList`）：阅读器设置（与阅读页内设置共用同一批 `@AppStorage` 键）、词典、关于；翻译与 AI 服务页分别在 `Translation/`、`AI/`
-  - `WordDictionary.swift` 词典：`DictionaryPack` 读取单个词典包（SQLite，schema 2），`WordDictionary` 以并集方式查询核心包（内置的 `Resources/dictionary-core.sqlite`，或已下载的更新版本，取较新者）与 Application Support/Readling/Dictionaries 下的已下载包。变形→原形只由核心包的 `form` 表决定，生词的 key 与安装了哪些包无关
-  - `DictionaryDownloads.swift` 词典包下载：读取清单 `Dictionaries/manifest.json`（经 raw.githubusercontent），从本仓库 Releases 下载 zip，校验 sha256 后安装到 Application Support/Readling/Dictionaries。核心词典也在清单里，更新时核心与已下载的包整版一起更新，一批全部下载解压成功才替换；“设置 › 词典”页在 `SettingsView.swift`
+  按功能分文件夹（工程用文件夹同步组，新建/移动文件不用改 `project.pbxproj`）：
+  - `App/` 入口与全局：`ReadlingApp.swift`、`ContentView.swift`（标签页根视图）、`Theme.swift` 颜色（自动适配深色）、`SettingsKeys.swift` 全部 UserDefaults 键名
+  - `Import/` 导入与章节构建（输出改变就要在迁移步骤里要求重建正文）：
+    - `BookImporter.swift` EPUB/TXT 安全解包（依赖 SPM 包 ZIPFoundation；公式排版依赖 SwiftMath）；`BookBuilder.swift` 从已存原书目录生成章节正文与元数据（导入与迁移后的后台重建共用同一份实现）
+    - `ChapterText.swift` 统一的“纯文本 + 样式区间”章节构建；`HTMLEntities.swift` 实体表；`XMLTree.swift` 严格的 XML 解析树（保留写回所需的一切）
+    - `MathML.swift` 公式：导入时把 MathML 转成 LaTeX 存进章节（书里自带可排版的 TeX 注解就直接用；为 MathJax 准备的书在正文里写 `\( \)`、`\[ \]`、`$$ $$` 包住的 TeX，能排版的也画成公式，单个 `$` 不认），`Reader/ReaderMath.swift` 用 SPM 包 SwiftMath 把公式画成行内附件（独占一段时为居中的 display 样式），另有分隔线 `hr` 附件。SwiftMath 固定在 main 的某个提交而不是 tag：最后的 tag 1.7.3（2025-08）不认 `\dfrac`、`\tfrac`、`\operatorname` 等常用命令，之后上游只合 PR 不发版、也没有 CI；升级时挑一个提交，在本地跑上游测试和本项目测试后再换，能排版的公式变了要在迁移步骤里要求重建正文
+    - `BookPackage.swift` 原书在 `docs/`、`res/` 中的存放记录；`BookExporter.swift` 把导入的书原样导出；`SampleBook.swift` 内置示例节选（出处见 `SOURCE.md`）
+  - `Library/` 书库：`LibraryStore.swift` 书库持久化（`library.json` v3 + `books/<uuid>/`）与后台正文重建；`Models.swift` 阅读位置、章节、样式区间等持久化模型；`DataStatusView.swift` “设置 › 关于 › 数据与升级”与降级拦截页
+  - `Persistence/` 数据版本与迁移链（`DataVersion.swift`、`Migrator.swift`、`TextRemap.swift`、`Snapshots/`、`Migrations/`），规范见 `docs/data-versioning.md`
+  - `Reader/` 阅读页：
+    - `ReaderView.swift` 阅读页与悬浮的玻璃按钮（轻点正文显示右上关闭、右下菜单，菜单展开为目录/搜索/主题与设置等；“目录”行左右拖动即进度条，按各章字数换算全书位置）；`ReadingSurface.swift` 上下滚动正文（上一章、下一章接在正文上下两端：拉过正文末端后整体移动的是外层 `ReadingStage` 而不是 UITextView，因为 UITextView 的 contentInset/textContainerInset 会被选词时的自动滚动当作可见区域；拉过阈值时震动一下，松手就滚到相邻章节）；`PagedSurface.swift` 分页正文（仿真/覆盖/平移/无动画；每页从上一页结束处起在页面大小的容器里单独排版，装下的就是这一页，显示的也正是这次排版）
+    - `ReaderPanels.swift` 主题与设置 sheet（字体/间距/更多设置在其中推入）、书内搜索；`ReaderStyle.swift` 排版、配色主题、背景纹理
+    - 正文里的附件：`ReaderTable.swift` 表格，仍是可查词的文字（每行一段、单元格之间用 tab），按显示宽度选择排版：放得下就用制表位排成网格（数字列右对齐），放不下就让单元格逐行堆叠（行内唯一的制表位放在行尾，靠它换行；iOS 的 TextKit 不认 `NSLayoutManagerDelegate` 对 tab 返回的换行动作）；`ReaderMath.swift` 公式附件与分隔线；`ReaderImage.swift` 插图（按行宽缩放、按绘制尺寸解码并缓存）
+  - `Dictionary/` 词典：
+    - `WordDictionary.swift` 词典：`DictionaryPack` 读取单个词典包（SQLite，schema 2），`WordDictionary` 以并集方式查询核心包（内置的 `Resources/dictionary-core.sqlite`，或已下载的更新版本，取较新者）与 Application Support/Readling/Dictionaries 下的已下载包。变形→原形只由核心包的 `form` 表决定，生词的 key 与安装了哪些包无关
+    - `DictionaryDownloads.swift` 词典包下载：读取清单 `Dictionaries/manifest.json`（经 raw.githubusercontent），从本仓库 Releases 下载 zip，校验 sha256 后安装到 Application Support/Readling/Dictionaries。核心词典也在清单里，更新时核心与已下载的包整版一起更新，一批全部下载解压成功才替换；“设置 › 词典”页在 `Settings/SettingsView.swift`
+  - `Words/` `WordsView.swift` 生词本与复习
+  - `Settings/` `SettingsView.swift` 设置标签页（原生分组列表布局，配色与书架、生词本一致，见 `SettingsList`）：阅读器设置（与阅读页内设置共用同一批 `@AppStorage` 键）、词典、关于；翻译与 AI 服务页分别在 `Translation/`、`AI/`
   - `Online/` 联网服务共用的底层：`OnlineService.swift`（地址规范化、请求、SSE 流式运行、HTTP/网络错误映射为 `OnlineFailure`）、`APIKeychain.swift`（API Key 存 Keychain，仅本机；`.ai` 按端点 UUID，`.translation` 存 DeepL 等）、`ServiceForm.swift`（设置表单里的 Key 输入与“测试”区块）
   - `AI/` 大模型端点，与具体功能无关：`AIClient.swift`（`AIPrompt`、`AIClient` 协议、接口格式 `AIFormat`、端点 `AIEndpoint`）、`AIEndpointStore.swift`（端点增删改与持久化）、三种接口格式 `OpenAIClient.swift`（Chat Completions）/`ClaudeClient.swift`（Messages）/`GeminiClient.swift`（REST SSE），只负责拼请求和取文本增量、不含提示词；“设置 › AI 服务”与端点编辑页在 `AISettingsView.swift`。各功能自己选用哪个端点、自己写提示词，设计见 `docs/ai-design.md`
   - `Translation/` 词典查不到时的翻译：`TranslationService.swift`（所选服务 `TranslationProviderID`：Apple / DeepL / 某个 AI 端点，失败退回 Apple，本次启动内缓存）、`AppleTranslationEngine.swift`（默认、离线）、`DeepLEngine.swift`（DeepL/DeepLX `/v2/translate`，官方域名按 `:fx` 分流并附带原句 `context`）、`AITranslationEngine.swift`（翻译与语境释义的提示词，经 `AIClient` 发送）；“设置 › 翻译”与 DeepL 配置页在 `TranslationSettingsView.swift`
-  - `Theme.swift` 颜色（自动适配深色）
 - `ReadlingTests/` 单元测试（`Fixtures/alice.epub`、`Fixtures/formulas.epub`、`Fixtures/verse.txt`，以及各已发布版本的真实数据夹具 `Fixtures/AppData/<版本>.bundle`）
 - `ReadlingUITests/` UI 测试：`SelectionUITests.m` 在四种翻页模式下翻页前后长按选词，要求弹出单词卡、点按后关闭，另有长按拖选多行、要求单词卡显示译文，以及长按拖动停在词中间松手、要求选区仍是整词；`PagingUITests.m` 在仿真/平移/覆盖模式下连发快速滑动和点按（重叠的手势，跨章节），每轮后要求正常翻页逐页落地。用 XCUIAutomation 的私有事件合成（`XCSynthesizedEventRecord`），因为 XCUIElement 的手势会等应用空闲、无法重叠；该 API 不可用时测试会跳过。应用侧钩子：启动参数 `-freshLibrary` 使用临时空书库；`-dictionaryManifestURL <url>` 改用别的词典清单（可配合本地 `python3 -m http.server` 试下载）；分页正文的 `accessibilityIdentifier` 为 `page 章/总章 页/本章总页`；`-translationEngine stub` 改用返回固定文本的测试翻译引擎
 - `Tools/build-dictionary.py` 从 ECDICT CSV 生成词典包，每条只归入一个包（core/extended/八个学科/names），输出 `OUT_DIR/dictionary-<包>.sqlite`：`python3 -I Tools/build-dictionary.py ecdict.csv Readling/Resources core`（只重建内置核心包），不写包名则生成全部
