@@ -261,6 +261,28 @@ struct DataMigrationTests {
         #expect(store.books.map(\.chapters) == rebuiltBooks.map(\.chapters))
     }
 
+    /// The step in development may change no files (only ask for rebuilds), so it leaves no backups; it must
+    /// still be possible to run it again.
+    @Test func theLatestStepRunsAgainFromBackups() async throws {
+        let released = DataVersion.chain.last { $0 != DataVersion.next && InstalledFixture.url(of: $0) != nil }
+        let version = try #require(released)
+        let fixture = try InstalledFixture(version)
+        defer { fixture.remove() }
+        let store = LibraryStore(fileURL: fixture.library, settings: fixture.settings)
+        #expect(store.migrationOutcome == .migrated(from: version))
+        await rebuildEverything(store)
+        #expect(store.migrator.latestBackups()?.from == version)
+        store.remigrateFromBackups()
+        #expect(store.migrationOutcome == .migrated(from: version))
+        await rebuildEverything(store)
+        #expect(store.rebuild.failures.isEmpty)
+        // Deleting the backups of a migration that set files aside makes it impossible to undo.
+        if !(store.migrator.history().last?.backups.isEmpty ?? true) {
+            store.removeMigrationBackups()
+            #expect(store.migrator.latestBackups() == nil)
+        }
+    }
+
     @Test func aNewlyImportedBookIsWhatBuildingItAgainGives() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ReadlingTests-build-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: folder) }

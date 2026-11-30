@@ -124,9 +124,10 @@ struct DataStatusView: View {
         return build.isEmpty ? short : "\(short) (\(build))"
     }
 
-    /// Development builds (Xcode, or `iosign dev`, whose bundle id ends in .dev) can rerun the last migration.
+    /// Development builds can rerun the last migration: `iosign dev` (bundle id ends in .dev) or the simulator.
+    /// Not `#if DEBUG`: `iosign prod` builds the Debug configuration too, and the release copy must not offer it.
     static var isDevelopmentBuild: Bool {
-        #if DEBUG
+        #if targetEnvironment(simulator)
         true
         #else
         Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true

@@ -180,11 +180,14 @@ struct Migrator {
         try? write(history() + [record], to: Self.historyName)
     }
 
-    /// The files set aside by the last migration, which "从备份重新迁移" puts back.
+    /// The migration that brought the data to its present version, which "从备份重新迁移" undoes: its starting
+    /// version and the files it set aside. A migration that changed no files (only asked for rebuilds, or nothing)
+    /// has no backups and can still be undone; one whose backups were deleted can't.
     func latestBackups() -> (from: String, files: [String])? {
-        guard let last = history().last(where: { $0.failure == nil && !$0.backups.isEmpty }) else { return nil }
-        let present = last.backups.filter { fileManager.fileExists(atPath: url($0).path) }
-        return present.isEmpty ? nil : (last.from, present)
+        guard let last = history().last(where: { $0.failure == nil }),
+              (try? storedVersion()) == last.to,
+              last.backups.allSatisfy({ fileManager.fileExists(atPath: url($0).path) }) else { return nil }
+        return (last.from, last.backups)
     }
 
     /// Puts back the files the last migration set aside and the version they had, so the migration runs again
