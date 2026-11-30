@@ -169,7 +169,7 @@ struct MathTests {
         // TeX that SwiftMath can't read falls back to the MathML.
         let unknown = try latex("""
         <semantics><mrow><mi>f</mi><mo>(</mo><mi>x</mi><mo>)</mo></mrow>\
-        <annotation encoding="application/x-tex">\\operatorname{f}(x)</annotation></semantics>
+        <annotation encoding="application/x-tex">\\notacommand{f}(x)</annotation></semantics>
         """)
         #expect(unknown.latex == "f ( x )")
     }
@@ -199,6 +199,20 @@ struct MathTests {
         // The same through the tag-soup reader, with $$ for display.
         let lenient = try LenientHTML.extract("<body><p>so $$x^2$$ and \\(y\\)<br></body>")
         #expect(lenient.text == "so\n\u{FFFC}\nand \u{FFFC}")
+    }
+
+    @Test @MainActor func commonTeXCommandsTypeset() {
+        // Written by MathJax books and chat answers; SwiftMath 1.7.3 stopped at \dfrac and kept the source.
+        let formulas = [
+            #"\dfrac{dy}{dx}"#,
+            #"\dfrac{d^2 y}{dx^2}"#,
+            #"\dfrac{\partial^2 f}{\partial x \, \partial z} \text{ or }\dfrac{\partial^2 f}{\partial z \, \partial x}"#,
+            #"\tfrac{1}{2} + \operatorname{tr}(A)"#,
+        ]
+        for tex in formulas {
+            #expect(MathML.typesets(tex), "\(tex)")
+            #expect(ReaderFormula.make(latex: tex, pointSize: 20, typeface: .system, display: false) != nil, "\(tex)")
+        }
     }
 
     @Test func tagSoupFormulasAreReadWhole() throws {

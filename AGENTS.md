@@ -8,7 +8,7 @@ iOS 英文阅读器（SwiftUI，iOS 26，Xcode 26.3+）。离线 EPUB/TXT 导入
 - `Readling/` 应用源码
   - `BookImporter.swift` EPUB/TXT 安全解包（依赖 SPM 包 ZIPFoundation；公式排版依赖 SwiftMath）；`BookBuilder.swift` 从已存原书目录生成章节正文与元数据（导入与迁移后的后台重建共用同一份实现）
   - `ChapterText.swift` 统一的“纯文本 + 样式区间”章节构建；`HTMLEntities.swift` 实体表
-  - `MathML.swift` 公式：导入时把 MathML 转成 LaTeX 存进章节（书里自带可排版的 TeX 注解就直接用；为 MathJax 准备的书在正文里写 `\( \)`、`\[ \]`、`$$ $$` 包住的 TeX，能排版的也画成公式，单个 `$` 不认），`ReaderMath.swift` 用 SPM 包 SwiftMath 把公式画成行内附件（独占一段时为居中的 display 样式），另有分隔线 `hr` 附件
+  - `MathML.swift` 公式：导入时把 MathML 转成 LaTeX 存进章节（书里自带可排版的 TeX 注解就直接用；为 MathJax 准备的书在正文里写 `\( \)`、`\[ \]`、`$$ $$` 包住的 TeX，能排版的也画成公式，单个 `$` 不认），`ReaderMath.swift` 用 SPM 包 SwiftMath 把公式画成行内附件（独占一段时为居中的 display 样式），另有分隔线 `hr` 附件。SwiftMath 固定在 main 的某个提交而不是 tag：最后的 tag 1.7.3（2025-08）不认 `\dfrac`、`\tfrac`、`\operatorname` 等常用命令，之后上游只合 PR 不发版、也没有 CI；升级时挑一个提交，在本地跑上游测试和本项目测试后再换，能排版的公式变了要在迁移步骤里要求重建正文
   - `ReaderTable.swift` 表格：仍是可查词的文字（每行一段、单元格之间用 tab），按显示宽度选择排版：放得下就用制表位排成网格（数字列右对齐），放不下就让单元格逐行堆叠（行内唯一的制表位放在行尾，靠它换行；iOS 的 TextKit 不认 `NSLayoutManagerDelegate` 对 tab 返回的换行动作）
   - `LibraryStore.swift` 书库持久化（`library.json` v3 + `books/<uuid>/`）与后台正文重建；`Persistence/` 数据版本与迁移链（`DataVersion.swift`、`Migrator.swift`、`TextRemap.swift`、`Snapshots/`、`Migrations/`）；`DataStatusView.swift` “设置 › 关于 › 数据与升级”与降级拦截页；`SettingsKeys.swift` 全部 UserDefaults 键名
   - `ReaderView.swift` 阅读页与悬浮的玻璃按钮（轻点正文显示右上关闭、右下菜单，菜单展开为目录/搜索/主题与设置等；“目录”行左右拖动即进度条，按各章字数换算全书位置）；`ReadingSurface.swift` 上下滚动正文；`PagedSurface.swift` 分页正文（仿真/覆盖/平移/无动画；每页从上一页结束处起在页面大小的容器里单独排版，装下的就是这一页，显示的也正是这次排版）

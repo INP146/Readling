@@ -526,8 +526,8 @@
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/mgriebling/SwiftMath.git";
 			requirement = {
-				kind = exactVersion;
-				version = 1.7.3;
+				kind = revision;
+				revision = 6b06a9f9c02e319b340934a1be9d1b2b7826656c;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
