@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>aiEndpoints</key>
+	<data>
+	W3siaWQiOiJFMEI2RjM2RC02MEM5LTRENjktQTc2Ni0zRUUzODAyMDIyQkMiLCJuYW1l
+	IjoiRml4dHVyZSIsImZvcm1hdCI6Im9wZW5BSSIsImJhc2VVUkwiOiJodHRwczpcL1wv
+	ZXhhbXBsZS5jb21cL3YxIiwibW9kZWwiOiJmaXh0dXJlLW1vZGVsIn1d
+	</data>
+	<key>dictionaryAccent</key>
+	<string>en-GB</string>
+	<key>dictionaryExpandByDefault</key>
+	<true/>
+	<key>lastReadBookID</key>
+	<string>2A050484-4738-4916-A9AD-983B6A2A44CE</string>
+	<key>readerAppearance</key>
+	<string>dark</string>
+	<key>readerAutoSpeed</key>
+	<integer>4</integer>
+	<key>readerBackdrop</key>
+	<string>linen</string>
+	<key>readerDayTheme</key>
+	<string>paper</string>
+	<key>readerEyeCare</key>
+	<true/>
+	<key>readerFont</key>
+	<real>22</real>
+	<key>readerKeepAwake</key>
+	<true/>
+	<key>readerLineSpacing</key>
+	<real>1.5</real>
+	<key>readerMargin</key>
+	<real>30</real>
+	<key>readerNightTheme</key>
+	<string>night</string>
+	<key>readerPageTurn</key>
+	<string>curl</string>
+	<key>readerParagraphSpacing</key>
+	<real>1</real>
+	<key>readerTypeface</key>
+	<string>georgia</string>
+	<key>translationAutomatic</key>
+	<false/>
+	<key>translationDeepLAddress</key>
+	<string>https://api-free.deepl.com</string>
+	<key>translationEngine</key>
+	<string>E0B6F36D-60C9-4D69-A766-3EE3802022BC</string>
+	<key>translationPromptTranslate</key>
+	<string>Translate into Chinese: {text}</string>
+</dict>
+</plist>
