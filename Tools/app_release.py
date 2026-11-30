@@ -602,7 +602,6 @@ def draft_notes(version: str, previous: str | None, build_number: int, dict_vers
 
 Release 提供未签名的真机安装包 `{ipa_name(version)}`（Build `{build_number}`，Bundle ID `{BUNDLE_ID}`，内置核心词典 `dict-{dict_version}`，支持 iOS 26.0+）及校验文件 `SHA256SUMS`。
 
-- **iosign**：下载后运行 `iosign prod {ipa_name(version)}` 重签并安装到已连接的 iPhone。
 - **自签工具**：将 `{ipa_name(version)}` 导入 AltStore、SideStore、Feather 或 Sideloadly 等工具签名安装。
 - **完整性校验**：在同一目录运行 `shasum -a 256 -c SHA256SUMS`（Linux 用 `sha256sum -c SHA256SUMS`）。
 

@@ -66,7 +66,7 @@ git add -A && git commit -m "Open development after v0.1.0" && git push origin m
 
 首次引入发布流程时，先把脚本、测试和 workflows 提交到 `main`（此时版本仍为 `0.0.0`，不会触发发布）；确认就绪后再按上面步骤准备首个版本。
 
-**安装与升级**：Release 中的 `Readling-<版本>.ipa` 为未签名真机包，本机可运行 `iosign prod Readling-<版本>.ipa` 重签并安装到 iPhone，也可导入 AltStore、SideStore、Feather、Sideloadly 等工具自签安装。升级时保持同一张签名证书和原 Bundle ID（`com.inp146.readling`）直接覆盖安装，即可保留全部书籍、阅读位置、生词、已下载词典包及钥匙串中的 API Key。
+**安装与升级**：Release 中的 `Readling-<版本>.ipa` 为未签名真机包，可导入 AltStore、SideStore、Feather、Sideloadly 等工具自签安装。升级时保持同一张签名证书和原 Bundle ID（`com.inp146.readling`）直接覆盖安装，即可保留全部书籍、阅读位置、生词、已下载词典包及钥匙串中的 API Key。
 
 **失败与重跑**：在 GitHub Actions 的 `Publish app` 页面查看失败步骤；若因偶发环境问题失败可直接 Re-run failed jobs（已创建的 Release 不会被覆盖）。若代码、版本号或发布说明有误，修复后用下一个版本号（如 `0.1.0-rc2` 或 `0.1.1`）重新 `prepare` 发布。
 
