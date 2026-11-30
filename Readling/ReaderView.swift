@@ -67,6 +67,10 @@ struct ReaderView: View {
     private var chapterCount: Int { content?.chapters.count ?? book?.chapters.count ?? 0 }
     private var resources: URL? { book.flatMap { store.resourcesURL(for: $0) } }
     private var hasNext: Bool { chapter + 1 < chapterCount }
+    private func neighbour(_ step: Int) -> ReaderChapter? {
+        guard let content, content.chapters.indices.contains(chapter + step) else { return nil }
+        return content.chapters[chapter + step]
+    }
     private var colorScheme: ColorScheme? { appearance == "light" ? .light : appearance == "dark" ? .dark : nil }
     private var isNight: Bool { appearance == "dark" || (appearance != "light" && systemScheme == .dark) }
     private var palette: ReaderPalette { ReaderPalette(day: dayTheme, night: nightTheme) }
@@ -206,7 +210,11 @@ struct ReaderView: View {
                     interactive: !chromeVisible,
                     onReachEnd: { reachedChapterEnd() },
                     resources: resources,
-                    onTapLink: { openLink($0) })
+                    onTapLink: { openLink($0) },
+                    previousChapter: neighbour(-1),
+                    nextChapter: neighbour(1),
+                    learningForms: learningForms,
+                    onTurnChapter: { forward in go(to: chapter + (forward ? 1 : -1), atEnd: !forward) })
             }
         }
     }
@@ -243,8 +251,6 @@ struct ReaderView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else if fraction >= 0.99 && hasNext && !pageTurn.isPaged && !autoReading {
-                nextChapterButton.padding(.bottom, 8)
             }
         }
     }
@@ -513,14 +519,6 @@ struct ReaderView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .glassEffect(.regular, in: .capsule)
-    }
-
-    private var nextChapterButton: some View {
-        Button { go(to: chapter + 1) } label: {
-            Label("下一章", systemImage: "arrow.down.circle").font(.subheadline.weight(.semibold))
-        }
-        .buttonStyle(.glassProminent).controlSize(.small)
-        .accessibilityIdentifier("next-chapter")
     }
 
     private var returnBar: some View {

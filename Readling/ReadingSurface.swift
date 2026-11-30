@@ -53,6 +53,14 @@ struct ReadingSurface: UIViewRepresentable {
     var resources: URL?
     /// A link was tapped; the argument is its target as stored in the chapter.
     var onTapLink: (String) -> Void = { _ in }
+    /// The chapters before and after, shown above and below this one so scrolling runs on into them.
+    var previousChapter: ReaderChapter?
+    var nextChapter: ReaderChapter?
+    /// Forms of the saved words, for marking them in the neighbouring chapters as they will be marked once open.
+    var learningForms: Set<String> = []
+    /// The reader scrolled on into a neighbouring chapter, which now fills the screen; true for the next one.
+    /// It opens the way `go(to:atEnd:)` does: the next at its start, the previous at its end.
+    var onTurnChapter: (_ forward: Bool) -> Void = { _ in }
 
     nonisolated private static let wordPattern = try! NSRegularExpression(pattern: #"[A-Za-z]+(?:['’‐‑-][A-Za-z]+)*"#)
 
@@ -165,36 +173,81 @@ struct ReadingSurface: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIView(context: Context) -> ReaderTextView {
-        // TextKit 1 gives reliable character/glyph anchors and temporary attributes.
-        let view = ReaderTextView(usingTextLayoutManager: false)
-        view.isEditable = false
+    func makeUIView(context: Context) -> ReadingStage {
+        let stage = ReadingStage()
+        let view = stage.textView
         view.isSelectable = true
         view.alwaysBounceVertical = true
-        view.showsHorizontalScrollIndicator = false
-        view.backgroundColor = .clear // The backdrop behind shows paper and texture.
-        view.tintColor = .readerAccent
-        view.textContainer.lineFragmentPadding = 0
-        // Insets follow the window, not the bars, so showing/hiding chrome never moves the text.
-        view.contentInsetAdjustmentBehavior = .never
-        view.dataDetectorTypes = []
         view.accessibilityIdentifier = "reading-text"
         view.accessibilityHint = "选中单词或词组即可查词；也可用辅助功能操作选择单词、查词或收藏。"
         view.delegate = context.coordinator
-        context.coordinator.attach(to: view)
+        context.coordinator.attach(to: stage)
         context.coordinator.update(self, in: view)
-        return view
+        return stage
     }
 
-    func updateUIView(_ uiView: ReaderTextView, context: Context) {
-        context.coordinator.update(self, in: uiView)
+    func updateUIView(_ uiView: ReadingStage, context: Context) {
+        context.coordinator.update(self, in: uiView.textView)
     }
 
-    static func dismantleUIView(_ uiView: ReaderTextView, coordinator: Coordinator) {
+    static func dismantleUIView(_ uiView: ReadingStage, coordinator: Coordinator) {
         coordinator.detach(from: uiView)
     }
 
+    /// The chapter's text view with the neighbouring chapters a screen above and below it. Past the text's ends a drag
+    /// moves the whole stage instead of the text, so the chapters scroll on into each other. The text view's own
+    /// insets stay as they are: text selection reads them as what is in view, and with room for a neighbour in them
+    /// a long press scrolled away on its own.
+    final class ReadingStage: UIView {
+        let textView = ReaderTextView.make()
+        /// How far the stage has moved: toward the next chapter when positive, toward the previous when negative.
+        var shift: CGFloat = 0 {
+            didSet { if shift != oldValue { place() } }
+        }
+        var following: ReaderTextView? {
+            didSet { replace(oldValue, with: following) }
+        }
+        var preceding: ReaderTextView? {
+            didSet { replace(oldValue, with: preceding) }
+        }
+        /// The size changed; neighbours were laid out for the old one.
+        var sizeChanged: (() -> Void)?
+        private var placedSize: CGSize = .zero
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            clipsToBounds = true
+            addSubview(textView)
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let changed = bounds.size != placedSize
+            placedSize = bounds.size
+            place()
+            if changed { sizeChanged?() }
+        }
+
+        private func replace(_ old: ReaderTextView?, with new: ReaderTextView?) {
+            guard old !== new else { return }
+            old?.removeFromSuperview()
+            if let new { insertSubview(new, belowSubview: textView) }
+            place()
+        }
+
+        private func place() {
+            let size = bounds.size
+            textView.frame = CGRect(origin: CGPoint(x: 0, y: -shift), size: size)
+            following?.frame = CGRect(origin: CGPoint(x: 0, y: size.height - shift), size: size)
+            preceding?.frame = CGRect(origin: CGPoint(x: 0, y: -size.height - shift), size: size)
+        }
+    }
+
     final class ReaderTextView: UITextView {
+        /// The window's safe area at the top and bottom: the text is read between them.
+        private(set) var windowInsets: UIEdgeInsets = .zero
         var didLayout: (() -> Void)?
         var willChangeWidth: (() -> Void)?
         /// The width changed, including the first time it is known; called before the text is laid out at it.
@@ -219,11 +272,44 @@ struct ReadingSurface: UIViewRepresentable {
             ReaderTextTools.tightRect(super.caretRect(for: position), in: self)
         }
 
+        /// A text view set up the way the reader shows a chapter; previews of neighbouring chapters use it too,
+        /// so what they show is what the chapter shows once open.
+        static func make() -> ReaderTextView {
+            // TextKit 1 gives reliable character/glyph anchors and temporary attributes.
+            let view = ReaderTextView(usingTextLayoutManager: false)
+            view.isEditable = false
+            view.showsHorizontalScrollIndicator = false
+            view.backgroundColor = .clear // The backdrop behind shows paper and texture.
+            view.tintColor = .readerAccent
+            view.textContainer.lineFragmentPadding = 0
+            // Insets follow the window, not the bars, so showing/hiding chrome never moves the text.
+            view.contentInsetAdjustmentBehavior = .never
+            view.dataDetectorTypes = []
+            return view
+        }
+
+        var minimumY: CGFloat { -windowInsets.top }
+
+        var maximumY: CGFloat { max(minimumY, contentSize.height - bounds.height + windowInsets.bottom) }
+
+        /// Where the view scrolls to show `offset`: its line a little below the top, within the text's ends.
+        func anchoredY(at offset: Int) -> CGFloat? {
+            let length = textStorage.length
+            guard length > 0 else { return nil }
+            let offset = min(max(0, offset), length - 1)
+            layoutManager.ensureLayout(for: textContainer) // Chapters are bounded by ChapterLayout.maximumLength.
+            let glyph = layoutManager.glyphIndexForCharacter(at: offset)
+            let rect = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            let y = rect.minY + textContainerInset.top - windowInsets.top - 16
+            return min(maximumY, max(minimumY, y))
+        }
+
         private func updateWindowInsets() {
             guard let window else { return }
             let insets = UIEdgeInsets(top: window.safeAreaInsets.top, left: 0, bottom: window.safeAreaInsets.bottom, right: 0)
-            guard insets != contentInset else { return }
-            let shift = insets.top - contentInset.top
+            guard insets != windowInsets else { return }
+            let shift = insets.top - windowInsets.top
+            windowInsets = insets
             contentInset = insets
             verticalScrollIndicatorInsets = insets
             contentOffset.y -= shift
@@ -234,6 +320,7 @@ struct ReadingSurface: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         private var parent: ReadingSurface
         private weak var textView: ReaderTextView?
+        private weak var stage: ReadingStage?
         private var renderedChapterID: String?
         private var renderedStyle: (size: CGFloat, layout: ReaderLayout, palette: ReaderPalette)?
         /// The text width tables were laid out for; nil when the chapter has none, since then the width doesn't matter.
@@ -255,11 +342,27 @@ struct ReadingSurface: UIViewRepresentable {
         private var lastTick: CFTimeInterval?
         private var autoScrollCarry: CGFloat = 0
         private var reachedEnd = false
+        private var previewsScheduled = false
+        /// Where the pan's translation stood when the text reached the end being pulled past, and which end.
+        private var pull: (translation: CGFloat, forward: Bool)?
+        private var settling = false
+        private var spring: Spring?
+        private var springLink: CADisplayLink?
+        /// Which neighbour letting go now would turn to: true for the next chapter, false for the previous one.
+        private var armed: Bool?
+        private let armFeedback = UIImpactFeedbackGenerator(style: .medium)
 
         init(_ parent: ReadingSurface) { self.parent = parent }
 
-        func attach(to view: ReaderTextView) {
+        func attach(to stage: ReadingStage) {
+            let view = stage.textView
+            self.stage = stage
             textView = view
+            stage.sizeChanged = { [weak self, weak stage] in
+                guard let self, let stage, self.stage === stage else { return }
+                self.dropPreviews()
+                self.placeNeighbours()
+            }
             view.didLayout = { [weak self, weak view] in
                 guard let self, let view, self.textView === view else { return }
                 self.finishLayout()
@@ -284,26 +387,37 @@ struct ReadingSurface: UIViewRepresentable {
                 UIAccessibilityCustomAction(name: "选择下一个单词", target: self, selector: #selector(selectNextWord)),
                 UIAccessibilityCustomAction(name: "选择上一个单词", target: self, selector: #selector(selectPreviousWord)),
                 UIAccessibilityCustomAction(name: "查词", target: self, selector: #selector(accessibleLookup)),
-                UIAccessibilityCustomAction(name: "收藏", target: self, selector: #selector(accessibleSave))
+                UIAccessibilityCustomAction(name: "收藏", target: self, selector: #selector(accessibleSave)),
+                UIAccessibilityCustomAction(name: "下一章", target: self, selector: #selector(accessibleNextChapter)),
+                UIAccessibilityCustomAction(name: "上一章", target: self, selector: #selector(accessiblePreviousChapter))
             ]
         }
 
-        func detach(from view: ReaderTextView) {
+        func detach(from stage: ReadingStage) {
+            let view = stage.textView
             guard textView === view else { return } // A superseded view must not clear the current one.
+            stage.sizeChanged = nil
             flash.cancel()
             blankTap.cancel()
             selectionLookup.cancel()
             view.removeGestureRecognizer(selectionLookup.fingers)
+            dropPreviews()
+            stopSpring()
             stopAutoScroll()
             view.delegate = nil
             view.didLayout = nil
             view.willChangeWidth = nil
             view.widthChanged = nil
             textView = nil
+            self.stage = nil
         }
 
         func update(_ value: ReadingSurface, in view: ReaderTextView) {
             if parent.lookingUp && !value.lookingUp { selectionLookup.cardClosed() }
+            if parent.previousChapter?.id != value.previousChapter?.id || parent.nextChapter?.id != value.nextChapter?.id
+                || parent.learningForms != value.learningForms || parent.resources != value.resources {
+                dropPreviews()
+            }
             parent = value // Refresh callbacks even when the document is unchanged.
             let size = ReaderTypography.pointSize(value.layout.fontSize)
             let chapterChanged = renderedChapterID != value.chapter.id
@@ -347,6 +461,7 @@ struct ReadingSurface: UIViewRepresentable {
                                                                 layout: value.layout, ink: value.palette.ink, accent: value.palette.accent,
                                                                 resources: value.resources, width: width > 1 ? width : nil)
             renderedTableWidth = hasTables ? width : nil
+            dropPreviews() // They were laid out for the old settings or width.
             marked = []
             flash.forget()
             if !value.markedRanges.isEmpty {
@@ -367,14 +482,8 @@ struct ReadingSurface: UIViewRepresentable {
                 restoring = true
                 pendingAnchor = nil
                 let length = view.textStorage.length
-                if length > 0 {
-                    let offset = min(max(0, anchor), length - 1)
-                    let manager = view.layoutManager
-                    manager.ensureLayout(for: view.textContainer) // Chapters are bounded by ChapterLayout.maximumLength.
-                    let glyph = manager.glyphIndexForCharacter(at: offset)
-                    let rect = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-                    let y = rect.minY + view.textContainerInset.top - view.adjustedContentInset.top - 16
-                    view.setContentOffset(CGPoint(x: 0, y: min(maximumY(in: view), max(minimumY(in: view), y))), animated: false)
+                if let y = view.anchoredY(at: anchor) {
+                    view.setContentOffset(CGPoint(x: 0, y: y), animated: false)
                 }
                 restoring = false
                 if let offset = pendingHighlight {
@@ -384,19 +493,18 @@ struct ReadingSurface: UIViewRepresentable {
                     flash.show(range, in: view.textStorage)
                 }
             }
+            placeNeighbours()
             schedulePositionReport()
         }
 
-        private func minimumY(in view: UIScrollView) -> CGFloat { -view.adjustedContentInset.top }
+        private func minimumY(in view: ReaderTextView) -> CGFloat { view.minimumY }
 
-        private func maximumY(in view: UIScrollView) -> CGFloat {
-            max(minimumY(in: view), view.contentSize.height - view.bounds.height + view.adjustedContentInset.bottom)
-        }
+        private func maximumY(in view: ReaderTextView) -> CGFloat { view.maximumY }
 
-        private func visibleOffset(in view: UITextView) -> Int {
+        private func visibleOffset(in view: ReaderTextView) -> Int {
             guard view.textStorage.length > 0, view.bounds.width > 1 else { return 0 }
             let manager = view.layoutManager
-            let y = max(0, view.contentOffset.y + view.adjustedContentInset.top + 16 - view.textContainerInset.top)
+            let y = max(0, view.contentOffset.y + view.windowInsets.top + 16 - view.textContainerInset.top)
             let glyph = manager.glyphIndex(for: CGPoint(x: 0, y: y), in: view.textContainer)
             guard glyph < manager.numberOfGlyphs else { return max(0, view.textStorage.length - 1) }
             var line = NSRange()
@@ -404,21 +512,209 @@ struct ReadingSurface: UIViewRepresentable {
             return manager.characterIndexForGlyph(at: line.location)
         }
 
-        private func fraction(in view: UITextView) -> Double {
-            let scrollable = view.contentSize.height + view.adjustedContentInset.top + view.adjustedContentInset.bottom - view.bounds.height
+        private func fraction(in view: ReaderTextView) -> Double {
+            let scrollable = view.maximumY - view.minimumY
             guard scrollable > 1 else { return 1 }
-            return min(1, max(0, (view.contentOffset.y + view.adjustedContentInset.top) / scrollable))
+            return min(1, max(0, (view.contentOffset.y - view.minimumY) / scrollable))
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            guard !restoring, pendingAnchor == nil, let view = textView else { return }
+            guard let view = textView else { return }
+            followPull(in: view)
+            guard !restoring, pendingAnchor == nil else { return }
+            placeNeighbours()
             lastVisibleOffset = visibleOffset(in: view)
             schedulePositionReport()
         }
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             selectionLookup.dismiss()
+            pull = nil
+            armed = nil
+            armFeedback.prepare()
             parent.onScroll()
+        }
+
+        func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
+                                       targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+            pull = nil
+            guard let stage, let view = textView, stage.shift != 0 else { return }
+            // The text stays at its end; the stage springs on to the neighbour or back.
+            targetContentOffset.pointee.y = min(view.maximumY, max(view.minimumY, view.contentOffset.y))
+            let turn = armed
+            armed = nil
+            let height = stage.bounds.height
+            if stage.shift > 0 {
+                settle(to: turn == true ? height : 0, velocity: velocity.y, turning: turn == true ? true : nil)
+            } else {
+                settle(to: turn == false ? -height : 0, velocity: velocity.y, turning: turn == false ? false : nil)
+            }
+        }
+
+        // MARK: Neighbouring chapters
+
+        /// How far into a neighbouring chapter the reader pulls before letting go turns to it.
+        private static let turnThreshold: CGFloat = 0
+
+        /// While a finger pulls past an end of the text, holds the text there and moves the stage with the finger instead.
+        private func followPull(in view: ReaderTextView) {
+            guard let stage, !settling, [.began, .changed].contains(view.panGestureRecognizer.state) else { return }
+            let translation = view.panGestureRecognizer.translation(in: stage).y
+            let y = view.contentOffset.y
+            if pull == nil {
+                // The finger has already gone this far past the end.
+                if stage.following != nil, y > view.maximumY + 0.5 {
+                    pull = (translation + (y - view.maximumY), true)
+                } else if stage.preceding != nil, y < view.minimumY - 0.5 {
+                    pull = (translation - (view.minimumY - y), false)
+                } else {
+                    return
+                }
+            }
+            guard let pull else { return }
+            let shift = pull.forward ? max(0, pull.translation - translation) : min(0, pull.translation - translation)
+            stage.shift = shift
+            if shift == 0 {
+                self.pull = nil // Back within the text, which scrolls as usual again.
+            } else {
+                let end = pull.forward ? view.maximumY : view.minimumY
+                if abs(view.contentOffset.y - end) > 0.01 { view.contentOffset.y = end }
+            }
+            let now: Bool? = abs(shift) >= Self.turnThreshold ? pull.forward : nil
+            guard now != armed else { return }
+            armed = now
+            if now != nil {
+                armFeedback.impactOccurred()
+                armFeedback.prepare()
+            }
+        }
+
+        /// Springs the stage to `target` from the speed the finger let go at, then opens the neighbour it came to rest on.
+        /// It moves frame by frame rather than in a UIView animation: that sets the end frames at once, and the text view
+        /// leaving the screen, placed outside the stage from the start, stopped drawing while it still showed.
+        private func settle(to target: CGFloat, velocity: CGFloat, turning: Bool?) {
+            guard let stage else { return }
+            guard abs(target - stage.shift) > 0.5 else {
+                stage.shift = target
+                if let turning { parent.onTurnChapter(turning) }
+                return
+            }
+            settling = true
+            stage.isUserInteractionEnabled = false // A touch mid-spring would land on where things are headed.
+            // The velocity is in points per millisecond, and positive toward the next chapter like the shift.
+            spring = Spring(from: stage.shift, to: target, velocity: velocity * 1000, turning: turning)
+            if springLink == nil {
+                let link = CADisplayLink(target: self, selector: #selector(springTick(_:)))
+                link.add(to: .main, forMode: .common)
+                springLink = link
+            }
+        }
+
+        @objc private func springTick(_ link: CADisplayLink) {
+            guard let stage, var spring else { stopSpring(); return }
+            if spring.start == nil { spring.start = link.timestamp }
+            let elapsed = link.targetTimestamp - (spring.start ?? link.timestamp)
+            let (position, done) = spring.position(at: elapsed)
+            self.spring = spring
+            stage.shift = position
+            guard done else { return }
+            stopSpring()
+            stage.isUserInteractionEnabled = true
+            settling = false
+            if let turning = spring.turning { parent.onTurnChapter(turning) }
+        }
+
+        private func stopSpring() {
+            springLink?.invalidate()
+            springLink = nil
+            spring = nil
+        }
+
+        /// A critically damped spring: comes to rest without overshooting, starting at the finger's speed.
+        private struct Spring {
+            let from: CGFloat
+            let to: CGFloat
+            let velocity: CGFloat
+            let turning: Bool?
+            var start: CFTimeInterval?
+            /// Stiffness; at this the stage settles in about 0.4 s.
+            private let omega: CGFloat = 13
+
+            init(from: CGFloat, to: CGFloat, velocity: CGFloat, turning: Bool?) {
+                self.from = from
+                self.to = to
+                self.velocity = velocity
+                self.turning = turning
+            }
+
+            func position(at time: CFTimeInterval) -> (CGFloat, done: Bool) {
+                let t = CGFloat(max(0, time))
+                let c1 = from - to
+                let c2 = velocity + omega * c1
+                let decay = exp(-omega * t)
+                let offset = (c1 + c2 * t) * decay
+                let speed = (c2 - omega * (c1 + c2 * t)) * decay
+                // Never past the end it is headed for, so the leaving chapter doesn't peek back.
+                let clamped = from < to ? min(to, to + offset) : max(to, to + offset)
+                let done = (abs(offset) < 0.5 && abs(speed) < 20) || t > 1.5
+                return (done ? to : clamped, done)
+            }
+        }
+
+        /// Builds the neighbours the stage is missing, a moment after this chapter shows.
+        private func placeNeighbours() {
+            guard let stage, stage.bounds.width > 1, stage.bounds.height > 1 else { return }
+            let wanted = (parent.nextChapter != nil && stage.following == nil) || (parent.previousChapter != nil && stage.preceding == nil)
+            guard wanted, !previewsScheduled else { return }
+            previewsScheduled = true
+            // Laying out a chapter takes a moment; let this one show first.
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.previewsScheduled = false
+                guard let stage = self.stage, let view = self.textView, stage.bounds.width > 1 else { return }
+                if stage.following == nil, let next = self.parent.nextChapter {
+                    stage.following = self.makePreview(of: next, atEnd: false, in: view)
+                }
+                if stage.preceding == nil, let previous = self.parent.previousChapter {
+                    stage.preceding = self.makePreview(of: previous, atEnd: true, in: view)
+                }
+            }
+        }
+
+        private func makePreview(of chapter: ReaderChapter, atEnd: Bool, in view: ReaderTextView) -> ReaderTextView {
+            let value = parent
+            let preview = ReaderTextView.make()
+            preview.isSelectable = false
+            preview.isUserInteractionEnabled = false
+            preview.showsVerticalScrollIndicator = false
+            preview.accessibilityElementsHidden = true
+            preview.textContainerInset = view.textContainerInset
+            preview.frame = CGRect(origin: .zero, size: view.bounds.size)
+            let width = textWidth(in: view)
+            preview.attributedText = ReadingSurface.attributedText(
+                for: chapter, size: ReaderTypography.pointSize(value.layout.fontSize), layout: value.layout,
+                ink: value.palette.ink, accent: value.palette.accent, resources: value.resources, width: width > 1 ? width : nil)
+            if !value.learningForms.isEmpty {
+                let marks = ReaderTextTools.markedRanges(in: chapter.text, words: ReadingSurface.englishWordRanges(in: chapter.text),
+                                                         forms: value.learningForms)
+                ReaderTextTools.applyMarks(marks, replacing: [], color: value.palette.accent, in: preview.textStorage)
+            }
+            // Where the chapter will be scrolled once it opens, worked out the same way it is then.
+            let anchor = atEnd ? chapter.text.utf16.count - 1 : 0
+            preview.didLayout = { [weak preview] in
+                guard let preview, preview.bounds.height > 1, let y = preview.anchoredY(at: anchor),
+                      abs(preview.contentOffset.y - y) > 0.5 else { return }
+                preview.contentOffset.y = y
+            }
+            return preview
+        }
+
+        private func dropPreviews() {
+            stage?.following = nil
+            stage?.preceding = nil
+            if !settling { stage?.shift = 0 }
+            pull = nil
+            armed = nil
         }
 
         private func schedulePositionReport() {
@@ -466,6 +762,11 @@ struct ReadingSurface: UIViewRepresentable {
             autoScrollCarry -= step
             let limit = maximumY(in: view)
             if view.contentOffset.y >= limit - 0.5 {
+                // With the next chapter below, reading runs on until it fills the screen, then it opens.
+                if let stage, stage.following != nil, stage.shift < stage.bounds.height {
+                    stage.shift = min(stage.bounds.height, stage.shift + step / scale)
+                    return
+                }
                 guard !reachedEnd else { return }
                 reachedEnd = true
                 parent.onReachEnd()
@@ -534,6 +835,18 @@ struct ReadingSurface: UIViewRepresentable {
         @objc private func accessibleLookup() -> Bool {
             guard let value = accessibleSelection() else { return false }
             parent.onLookup(value)
+            return true
+        }
+
+        @objc private func accessibleNextChapter() -> Bool {
+            guard parent.nextChapter != nil else { return false }
+            parent.onTurnChapter(true)
+            return true
+        }
+
+        @objc private func accessiblePreviousChapter() -> Bool {
+            guard parent.previousChapter != nil else { return false }
+            parent.onTurnChapter(false)
             return true
         }
 

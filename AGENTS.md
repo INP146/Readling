@@ -11,7 +11,7 @@ iOS 英文阅读器（SwiftUI，iOS 26，Xcode 26.3+）。离线 EPUB/TXT 导入
   - `MathML.swift` 公式：导入时把 MathML 转成 LaTeX 存进章节（书里自带可排版的 TeX 注解就直接用；为 MathJax 准备的书在正文里写 `\( \)`、`\[ \]`、`$$ $$` 包住的 TeX，能排版的也画成公式，单个 `$` 不认），`ReaderMath.swift` 用 SPM 包 SwiftMath 把公式画成行内附件（独占一段时为居中的 display 样式），另有分隔线 `hr` 附件。SwiftMath 固定在 main 的某个提交而不是 tag：最后的 tag 1.7.3（2025-08）不认 `\dfrac`、`\tfrac`、`\operatorname` 等常用命令，之后上游只合 PR 不发版、也没有 CI；升级时挑一个提交，在本地跑上游测试和本项目测试后再换，能排版的公式变了要在迁移步骤里要求重建正文
   - `ReaderTable.swift` 表格：仍是可查词的文字（每行一段、单元格之间用 tab），按显示宽度选择排版：放得下就用制表位排成网格（数字列右对齐），放不下就让单元格逐行堆叠（行内唯一的制表位放在行尾，靠它换行；iOS 的 TextKit 不认 `NSLayoutManagerDelegate` 对 tab 返回的换行动作）
   - `LibraryStore.swift` 书库持久化（`library.json` v3 + `books/<uuid>/`）与后台正文重建；`Persistence/` 数据版本与迁移链（`DataVersion.swift`、`Migrator.swift`、`TextRemap.swift`、`Snapshots/`、`Migrations/`）；`DataStatusView.swift` “设置 › 关于 › 数据与升级”与降级拦截页；`SettingsKeys.swift` 全部 UserDefaults 键名
-  - `ReaderView.swift` 阅读页与悬浮的玻璃按钮（轻点正文显示右上关闭、右下菜单，菜单展开为目录/搜索/主题与设置等；“目录”行左右拖动即进度条，按各章字数换算全书位置）；`ReadingSurface.swift` 上下滚动正文；`PagedSurface.swift` 分页正文（仿真/覆盖/平移/无动画；每页从上一页结束处起在页面大小的容器里单独排版，装下的就是这一页，显示的也正是这次排版）
+  - `ReaderView.swift` 阅读页与悬浮的玻璃按钮（轻点正文显示右上关闭、右下菜单，菜单展开为目录/搜索/主题与设置等；“目录”行左右拖动即进度条，按各章字数换算全书位置）；`ReadingSurface.swift` 上下滚动正文（上一章、下一章接在正文上下两端：拉过正文末端后整体移动的是外层 `ReadingStage` 而不是 UITextView，因为 UITextView 的 contentInset/textContainerInset 会被选词时的自动滚动当作可见区域；拉过阈值时震动一下，松手就滚到相邻章节）；`PagedSurface.swift` 分页正文（仿真/覆盖/平移/无动画；每页从上一页结束处起在页面大小的容器里单独排版，装下的就是这一页，显示的也正是这次排版）
   - `ReaderPanels.swift` 主题与设置 sheet（字体/间距/更多设置在其中推入）、书内搜索；`ReaderStyle.swift` 排版、配色主题、背景纹理
   - `WordsView.swift` 生词本与复习
   - `SettingsView.swift` 设置标签页（原生分组列表布局，配色与书架、生词本一致，见 `SettingsList`）：阅读器设置（与阅读页内设置共用同一批 `@AppStorage` 键）、词典、关于；翻译与 AI 服务页分别在 `Translation/`、`AI/`
