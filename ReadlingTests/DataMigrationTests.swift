@@ -132,8 +132,9 @@ struct DataMigrationTests {
             #expect(Set(files.contentFiles()) == [before.contentFiles[formulas.id]!, formulas.contentFile!])
         }
         let rebuilt = try await store.content(for: formulas)
-        #expect(rebuilt.chapters[0].styles.contains { $0.style == .math })
-        #expect(rebuilt.chapters[1].styles.contains { $0.style == .table })
+        // Read in a web view now: MathML and tables are the page's own.
+        #expect(rebuilt.format == .web)
+        #expect(rebuilt.chapters.allSatisfy { $0.styles.isEmpty })
         store.removeMigrationBackups()
         #expect(files.contentFiles() == [formulas.contentFile!])
         #expect(store.migrator.backupSize() == 0)

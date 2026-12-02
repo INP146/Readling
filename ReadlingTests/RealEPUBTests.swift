@@ -16,8 +16,8 @@ struct RealEPUBTests {
         #expect(result.book.title.contains("Alice"))
         #expect(result.book.chapters.count >= 12)
         #expect(result.content.chapters.contains { $0.text.contains("Alice was beginning") })
-        #expect(result.content.chapters.allSatisfy { !$0.text.isEmpty && !$0.text.contains("\n\n") })
-        #expect(result.content.chapters.allSatisfy { $0.text.utf16.count <= ChapterLayout.maximumLength })
+        #expect(result.content.format == .web)
+        #expect(result.content.chapters.allSatisfy { !$0.text.isEmpty })
     }
 
     /// Pages follow on from each other through the whole chapter, each shows exactly its own text, and selections on

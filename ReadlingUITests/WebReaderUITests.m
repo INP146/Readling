@@ -1,0 +1,170 @@
+#import <XCTest/XCTest.h>
+
+// XCUIAutomation's event synthesis (see PagingUITests.m): gestures that overlap a turn still animating.
+@interface NSObject (WebReaderSynthesizedEvents)
+- (instancetype)initForTouchAtPoint:(CGPoint)point offset:(double)offset;
+- (void)moveToPoint:(CGPoint)point atOffset:(double)offset;
+- (void)liftUpAtOffset:(double)offset;
+- (instancetype)initWithName:(NSString *)name interfaceOrientation:(UIInterfaceOrientation)orientation;
+- (void)addPointerEventPath:(id)path;
+- (BOOL)synthesizeWithError:(NSError **)error;
+@end
+
+/// EPUBs are read in web views: every page-turn mode opens the book, turns pages across chapters (also in fast bursts)
+/// and looks words up; scrolling does the same by scrolling.
+@interface WebReaderUITests : XCTestCase
+@end
+
+@implementation WebReaderUITests {
+    XCUIApplication *_app;
+    CGSize _size;
+}
+
+- (void)setUp {
+    self.continueAfterFailure = NO;
+}
+
+- (void)testCurl { [self pagesWithTurn:@"curl"]; }
+- (void)testSlide { [self pagesWithTurn:@"slide"]; }
+- (void)testCover { [self pagesWithTurn:@"cover"]; }
+
+- (void)openAliceWithTurn:(NSString *)turn {
+    NSString *repository = [[@__FILE__ stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
+    NSString *alice = [repository stringByAppendingPathComponent:@"ReadlingTests/Fixtures/alice.epub"];
+    _app = [[XCUIApplication alloc] init];
+    _app.launchArguments = @[@"-freshLibrary", @"-importBook", alice, @"-readerPageTurn", turn, @"-readerTipSeen", @"YES"];
+    [_app launch];
+    _size = _app.windows.firstMatch.frame.size;
+    XCUIElement *book = [_app.buttons matchingPredicate:[NSPredicate predicateWithFormat:@"label CONTAINS 'Alice'"]].firstMatch;
+    XCTAssertTrue([book waitForExistenceWithTimeout:15], @"Alice never reached the shelf");
+    [book tap];
+}
+
+- (NSString *)shownPage { return [self shownPageOtherThan:nil]; }
+
+/// The one page on screen, once it is a page other than `previous` (a turn may still be moving).
+- (NSString *)shownPageOtherThan:(NSString *)previous {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:6];
+    NSString *last = @"";
+    while (deadline.timeIntervalSinceNow > 0) {
+        id<XCUIElementSnapshot> root = [_app snapshotWithError:nil];
+        NSMutableArray *pending = root ? [NSMutableArray arrayWithObject:root] : [NSMutableArray array];
+        NSMutableArray<NSString *> *visible = [NSMutableArray array];
+        CGRect screen = {CGPointZero, _size};
+        while (pending.count) {
+            id<XCUIElementSnapshot> element = pending.lastObject;
+            [pending removeLastObject];
+            CGPoint center = CGPointMake(CGRectGetMidX(element.frame), CGRectGetMidY(element.frame));
+            if ([element.identifier hasPrefix:@"page "] && CGRectContainsPoint(screen, center) && element.frame.size.width > 10) {
+                [visible addObject:element.identifier];
+            }
+            [pending addObjectsFromArray:element.children];
+        }
+        if (visible.count == 1) {
+            last = visible[0];
+            if (![last isEqualToString:previous]) return last;
+        }
+        [NSThread sleepForTimeInterval:0.2];
+    }
+    return last;
+}
+
+- (CGPoint)at:(CGFloat)x y:(CGFloat)y { return CGPointMake(_size.width * x, _size.height * y); }
+
+- (id)strokeFrom:(CGPoint)from to:(CGPoint)to at:(double)start duration:(double)duration {
+    id path = [[NSClassFromString(@"XCPointerEventPath") alloc] initForTouchAtPoint:from offset:start];
+    for (int step = 1; step <= 6; step++) {
+        CGFloat f = step / 6.0;
+        [path moveToPoint:CGPointMake(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f) atOffset:start + duration * f];
+    }
+    [path liftUpAtOffset:start + duration + 0.01];
+    return path;
+}
+
+- (void)play:(NSArray *)paths {
+    id record = [[NSClassFromString(@"XCSynthesizedEventRecord") alloc] initWithName:@"web reader"
+                                                               interfaceOrientation:UIInterfaceOrientationPortrait];
+    for (id path in paths) [record addPointerEventPath:path];
+    NSError *error = nil;
+    XCTAssertTrue([record synthesizeWithError:&error], @"%@", error);
+}
+
+- (void)swipeForward { [self play:@[[self strokeFrom:[self at:0.8 y:0.5] to:[self at:0.15 y:0.52] at:0 duration:0.1]]]; }
+- (void)tapBack { [self play:@[[self strokeFrom:[self at:0.04 y:0.5] to:[self at:0.04 y:0.5] at:0 duration:0.04]]]; }
+
+- (void)screenshot:(NSString *)name {
+    [XCUIScreen.mainScreen.screenshot.PNGRepresentation writeToFile:[NSString stringWithFormat:@"/tmp/webreader-%@.png", name]
+                                                         atomically:YES];
+}
+
+- (NSArray<NSNumber *> *)numbers:(NSString *)page {
+    // "page 2/15 3/12" → chapter 2, page 3 of 12.
+    NSRegularExpression *pattern = [NSRegularExpression regularExpressionWithPattern:@"^page (\\d+)/(\\d+) (\\d+)/(\\d+)$" options:0 error:nil];
+    NSTextCheckingResult *match = [pattern firstMatchInString:page options:0 range:NSMakeRange(0, page.length)];
+    if (!match) return @[@0, @0, @0, @0];
+    return @[@([page substringWithRange:[match rangeAtIndex:1]].integerValue), @([page substringWithRange:[match rangeAtIndex:2]].integerValue),
+             @([page substringWithRange:[match rangeAtIndex:3]].integerValue), @([page substringWithRange:[match rangeAtIndex:4]].integerValue)];
+}
+
+- (void)pagesWithTurn:(NSString *)turn {
+    XCTSkipUnless(NSClassFromString(@"XCPointerEventPath") && NSClassFromString(@"XCSynthesizedEventRecord"));
+    [self openAliceWithTurn:turn];
+    NSString *first = [self shownPage];
+    NSLog(@"[webreader] %@ opened on %@", turn, first);
+    [self screenshot:[turn stringByAppendingString:@"-open"]];
+    XCTAssertTrue([first hasPrefix:@"page 1/"], @"opened on %@", first);
+
+    // Ordinary turns land one page at a time; one back returns.
+    NSString *page = first;
+    for (int i = 0; i < 3; i++) {
+        [self swipeForward];
+        NSString *next = [self shownPageOtherThan:page];
+        NSArray *a = [self numbers:page], *b = [self numbers:next];
+        BOOL follows = ([a[0] isEqual:b[0]] && [b[2] integerValue] == [a[2] integerValue] + 1)
+            || ([b[0] integerValue] == [a[0] integerValue] + 1 && [b[2] integerValue] == 1);
+        XCTAssertTrue(follows, @"%@ after %@", next, page);
+        page = next;
+    }
+    [self screenshot:[turn stringByAppendingString:@"-turned"]];
+    [self tapBack];
+    NSString *back = [self shownPageOtherThan:page];
+    NSLog(@"[webreader] back from %@ to %@", page, back);
+
+    // A burst of fast swipes, then ordinary turns still land one page at a time.
+    NSMutableArray *burst = [NSMutableArray array];
+    for (int i = 0; i < 12; i++) [burst addObject:[self strokeFrom:[self at:0.8 y:0.5] to:[self at:0.15 y:0.52] at:i * 0.15 duration:0.1]];
+    [self play:burst];
+    [NSThread sleepForTimeInterval:2];
+    NSString *afterBurst = [self shownPage];
+    NSLog(@"[webreader] after burst: %@", afterBurst);
+    XCTAssertTrue([afterBurst hasPrefix:@"page "], @"no single page after the burst");
+    [self swipeForward];
+    NSString *afterOne = [self shownPageOtherThan:afterBurst];
+    NSLog(@"[webreader] one more: %@", afterOne);
+    XCTAssertNotEqualObjects(afterOne, afterBurst);
+
+    // A long press looks the word up.
+    [[_app.windows.firstMatch coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.45)] pressForDuration:0.9];
+    XCUIElement *card = [_app descendantsMatchingType:XCUIElementTypeAny][@"lookup-card"];
+    BOOL shown = [card waitForExistenceWithTimeout:4];
+    [self screenshot:[turn stringByAppendingString:@"-lookup"]];
+    XCTAssertTrue(shown, @"no lookup card after a long press");
+}
+
+- (void)testScroll {
+    [self openAliceWithTurn:@"scroll"];
+    XCUIElement *chapter = [_app.webViews matchingPredicate:[NSPredicate predicateWithFormat:@"identifier BEGINSWITH 'chapter '"]].firstMatch;
+    XCTAssertTrue([chapter waitForExistenceWithTimeout:10]);
+    [NSThread sleepForTimeInterval:1];
+    [self screenshot:@"scroll-open"];
+    [_app.windows.firstMatch swipeUp];
+    [NSThread sleepForTimeInterval:1];
+    [self screenshot:@"scroll-scrolled"];
+    [[_app.windows.firstMatch coordinateWithNormalizedOffset:CGVectorMake(0.5, 0.5)] pressForDuration:0.9];
+    XCUIElement *card = [_app descendantsMatchingType:XCUIElementTypeAny][@"lookup-card"];
+    BOOL shown = [card waitForExistenceWithTimeout:4];
+    [self screenshot:@"scroll-lookup"];
+    XCTAssertTrue(shown, @"no lookup card after a long press");
+}
+
+@end

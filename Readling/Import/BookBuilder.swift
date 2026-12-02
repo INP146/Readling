@@ -51,33 +51,28 @@ enum BookBuilder {
 
     // MARK: EPUB
 
+    /// One chapter per spine document, its text the document's own (`DocumentText`): the reader shows the document
+    /// itself in a web view, so the text is only what places are counted in.
     private static func buildEPUB(_ files: PackageFiles) throws -> Built {
         let opf = try EPUBPackageDocument(files.data, encryptionPath: files.path(matching: "meta-inf/encryption.xml"))
         let titles = navigationTitles(opf, files)
-        func imageFile(_ path: String) -> String? {
-            guard let entry = files.entry(path), !entry.isDocument, !opf.encrypted.contains(path) else { return nil }
-            let type = opf.mediaType(of: path) ?? ""
-            let ext = (path as NSString).pathExtension.lowercased()
-            guard ext != "svg", type != "image/svg+xml" else { return nil }
-            return type.hasPrefix("image/") || BookImporter.drawableImageExtensions.contains(ext) ? entry.file : nil
-        }
-
         var chapters: [ReaderChapter] = []
         var readable = 0
         for item in opf.spine {
             try Task.checkCancellation()
             guard files.entry(item.path) != nil else { continue }
             guard !opf.encrypted.contains(item.path) else { throw ImportError.encrypted }
-            let context = ChapterRenderer.Context(documentPath: item.path, imageFile: imageFile,
-                                                  resolve: { try? BookImporter.resolve($0, relativeTo: $1) })
-            guard let extracted = try chapterText(files, item.path, context: context) else { continue }
+            guard let document = try files.page(item.path) else { continue }
             readable += 1
-            if extracted.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
-            let imageOnly = extracted.text.allSatisfy { $0 == "\u{FFFC}" || $0.isWhitespace }
-            let title = [titles[item.path], extracted.heading, extracted.documentTitle].compactMap { $0 }.first(where: { !$0.isEmpty })
-                ?? (imageOnly ? "插图" : "Chapter \(chapters.count + 1)")
-            chapters += ChapterLayout.split(ReaderChapter(id: item.path, title: title, text: extracted.text, styles: extracted.styles,
-                                                          source: item.path, anchors: extracted.anchors))
+            let extracted = DocumentText.extract(document.root)
+            guard extracted.hasContent else { continue }
+            let body = DocumentText.root(of: document.root)
+            let heading = body.first(where: { ["h1", "h2", "h3"].contains($0.name) }).map { PlainTextLayout.cleanLabel($0.plainText) }
+            let documentTitle = document.root.first(where: { $0.name == "title" }).map { PlainTextLayout.cleanLabel($0.plainText) }
+            let pictureOnly = !extracted.text.contains { !$0.isWhitespace }
+            let title = [titles[item.path], heading, documentTitle].compactMap { $0 }.first(where: { !$0.isEmpty })
+                ?? (pictureOnly ? "插图" : "Chapter \(chapters.count + 1)")
+            chapters.append(ReaderChapter(id: item.path, title: title, text: extracted.text, source: item.path, anchors: extracted.anchors))
             guard chapters.count <= maximumChapters else { throw ImportError.tooLarge }
         }
         guard !chapters.isEmpty else {
@@ -85,7 +80,7 @@ enum BookBuilder {
         }
         let title = opf.metadata.descendants("title").first.map { PlainTextLayout.cleanLabel($0.plainText) }
         let authors = opf.metadata.descendants("creator").map { PlainTextLayout.cleanLabel($0.plainText) }.filter { !$0.isEmpty }
-        return Built(content: BookContent(chapters: chapters), title: title, author: authors.joined(separator: ", "))
+        return Built(content: BookContent(chapters: chapters, format: .web), title: title, author: authors.joined(separator: ", "))
     }
 
     /// Chapter titles from the table of contents. Navigation only supplies titles; a broken one must not block the book.
