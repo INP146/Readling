@@ -51,6 +51,8 @@ struct ReaderView: View {
     /// Set while visiting a saved word's source or a search result; the reader's own place is kept here.
     @State private var savedPlace: ReadingPosition?
     @State private var marks: [NSRange] = []
+    /// The book's web views' shared server and script, for books read as web pages (EPUB).
+    @State private var webBook: WebBook?
 
     private enum ReaderSheet: String, Identifiable {
         case contents, search, settings
@@ -167,7 +169,9 @@ struct ReaderView: View {
     }
 
     @ViewBuilder private func surface(for current: ReaderChapter) -> some View {
-        if pageTurn.isPaged {
+        if let webBook {
+            webSurface(webBook)
+        } else if pageTurn.isPaged {
             PagedSurface(
                 chapter: current, chapterIndex: chapter, chapterCount: chapterCount,
                 chapters: content?.chapters ?? [],
@@ -213,6 +217,46 @@ struct ReaderView: View {
                     nextChapter: neighbour(1),
                     learningForms: learningForms,
                     onTurnChapter: { forward in go(to: chapter + (forward ? 1 : -1), atEnd: !forward) })
+            }
+        }
+    }
+
+    /// A book read as web pages: the same reader around chapters WebKit lays out.
+    @ViewBuilder private func webSurface(_ webBook: WebBook) -> some View {
+        if pageTurn.isPaged {
+            WebPagedSurface(
+                book: webBook, chapterIndex: chapter, layout: layout, palette: palette, backdrop: backdrop,
+                backdropVersion: backdropVersion, turn: pageTurn, initialOffset: offset, jump: jump, marks: marks,
+                lookingUp: lookup != nil, interactive: !chromeVisible,
+                autoTurnInterval: autoRunning ? Double(34 - 3 * autoSpeed) : nil,
+                onPosition: positionChanged,
+                onTapBlank: { tappedBlank() },
+                onTurn: { lookup = nil; hideChrome() },
+                onLookup: { show($0) },
+                onDeselect: { lookup = nil },
+                onChapterTurn: { index in
+                    chapter = index
+                    jump = nil
+                },
+                onBoundary: { forward in
+                    if forward { reachedChapterEnd() }
+                },
+                onTapLink: { openLink($0) })
+        } else {
+            ZStack {
+                BackdropRepresentable(backdrop: backdrop, palette: palette, version: backdropVersion)
+                WebScrollSurface(
+                    book: webBook, chapterIndex: chapter, layout: layout, palette: palette, initialOffset: offset, jump: jump,
+                    marks: marks, lookingUp: lookup != nil, interactive: !chromeVisible,
+                    autoScrollSpeed: autoRunning ? Double(8 + 8 * autoSpeed) : nil,
+                    onPosition: positionChanged,
+                    onTapBlank: { tappedBlank() },
+                    onScroll: { lookup = nil },
+                    onLookup: { show($0) },
+                    onDeselect: { lookup = nil },
+                    onReachEnd: { reachedChapterEnd() },
+                    onTurnChapter: { forward in go(to: chapter + (forward ? 1 : -1), atEnd: !forward) },
+                    onTapLink: { openLink($0) })
             }
         }
     }
@@ -587,6 +631,7 @@ struct ReaderView: View {
                 offset = book.position.offset
             }
             chapterLengths = loaded.chapters.map { $0.text.utf16.count }
+            if loaded.format == .web { webBook = try await store.webBook(for: book, content: loaded) }
             content = loaded
         } catch {
             loadError = "书籍文件丢失或已损坏。可以从书架移除后重新导入。"

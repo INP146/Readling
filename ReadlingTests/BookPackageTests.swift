@@ -12,7 +12,7 @@ private func aliceURL() throws -> URL {
 
 @Suite("Lossless book packages")
 struct BookPackageTests {
-    @Test func imagesLinksListsAndFootnotesBecomeChapterText() throws {
+    @Test func richChaptersKeepTheirTextAnchorsAndPictures() throws {
         let folder = try scratchDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let source = folder.appendingPathComponent("rich.epub")
@@ -22,26 +22,17 @@ struct BookPackageTests {
         #expect(result.book.title == "Rich Book")
         #expect(result.book.chapters.map(\.title) == ["Chapter One", "Notes"])
 
+        // The page is the document itself; its text is the document's text nodes, run together (`DocumentText`).
+        #expect(result.content.format == .web)
         let chapter = result.content.chapters[0]
-        let text = chapter.text as NSString
-        #expect(chapter.text == "The Start\nSee note1 and the site.\n\u{FFFC}\nA caption\n•\u{00A0}One\n•\u{00A0}Two\nQuoted words")
+        #expect(chapter.text == "The StartSee note1 and the site.A captionOneTwoQuoted words")
         #expect(chapter.source == "OPS/text/one.xhtml")
         #expect(chapter.anchors["top"] == 0)
-        func runs(_ style: TextStyleRun.Style) -> [TextStyleRun] { chapter.styles.filter { $0.style == style } }
-        #expect(runs(.heading).map { text.substring(with: $0.range) } == ["The Start"])
-        #expect(runs(.heading).first?.value == "2")
-        #expect(runs(.link).map { text.substring(with: $0.range) } == ["note1", "the site"])
-        #expect(runs(.link).map(\.value) == ["OPS/text/notes.xhtml#n1", "https://example.com/"])
-        #expect(runs(.sup).map { text.substring(with: $0.range) } == ["1"])
-        #expect(runs(.list).map { text.substring(with: $0.range) } == ["•\u{00A0}One", "•\u{00A0}Two"])
-        #expect(runs(.quote).map { text.substring(with: $0.range) } == ["Quoted words"])
+        #expect(chapter.styles.isEmpty)
 
-        // The picture points at its unpacked file, unchanged.
-        let image = try #require(runs(.image).first)
-        #expect(text.substring(with: image.range) == ChapterTextBuilder.attachment)
-        #expect(image.alt == "A picture")
-        let stored = try Data(contentsOf: BookDirectory(url: staging).resource(try #require(image.value)))
-        #expect(stored == pngFixture())
+        // The picture is kept unchanged, for the page to show.
+        let picture = try #require(result.package.entries.first { $0.path.hasSuffix(".png") })
+        #expect(try Data(contentsOf: BookDirectory(url: staging).resource(picture.file)) == pngFixture())
 
         // The footnote link lands on the note.
         let notes = result.content.chapters[1]

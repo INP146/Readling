@@ -6,7 +6,7 @@
 
 - **EPUB**（重排版）。无 DRM 的书可以导入，包括只做了字体混淆的书（IDPF / Adobe 的混淆算法，见 `BookBuilder.swift` 的 `obfuscationAlgorithms`）。
 - **TXT**：编码按 BOM 判断 UTF-16，否则先试 UTF-8，再退回 Windows-1252。会识别 `CHAPTER I.` 这类章节标题（可带一行短副标题），合并硬换行，保留诗歌分行，去掉 Gutenberg 的 `*** START OF` / `*** END OF` 首尾声明（`ChapterLayout.swift` 的 `PlainTextLayout`）。
-- 超过 6 万字符的章节会在段落边界拆开（`ChapterLayout.maximumLength`），锚点跟着走。
+- TXT 中超过 6 万字符的章节会在段落边界拆开（`ChapterLayout.maximumLength`）。EPUB 不拆，一个 spine 文档就是一章。
 
 **不支持**：DRM（`encryption.xml` 里有真正加密的正文时拒绝）、固定版式（`rendition:layout` 为 `pre-paginated`）、PDF、MOBI。
 
@@ -14,7 +14,7 @@
 
 能读就读：
 
-- 严格 XML 解析失败的章节，改用宽松解析（`LenientHTML`）。
+- 严格 XML 解析失败的章节，改用宽松解析（`LenientHTML.tree`）建成树，显示时写成合法的 XHTML。
 - 缺失或不是 XHTML 的 spine 项直接跳过，不会因此拒绝整本书。
 - 目录（nav/NCX）损坏只影响章节标题。
 
@@ -26,9 +26,11 @@
 
 ## 正文里显示什么
 
-章节统一由 `ChapterTextBuilder` 生成“纯文本 + 样式区间”。会显示：标题层级、上下标、等宽、删除线、列表、引用、居中、表格、公式（MathML 或 TeX，见 `AGENTS.md`）、插图、链接（网址用浏览器打开；书内链接和脚注跳到锚点，可以“回到我读到的地方”）。
-
-不显示（但原样保留，供导出）：SVG、音视频、canvas、脚本、表单等（`ChapterRenderer.hidden`）。
+- **EPUB**：章节在 WKWebView 里显示，就是书里的 XHTML 和 CSS（设计见 `docs/epub-webview-design.md`）。
+  - 阅读设置覆盖书里相应的样式：字体、字号、行距、段距、配色。其余样式照书显示。
+  - 书本自带的脚本不运行，也不发出任何网络请求。
+  - 链接：网址用浏览器打开；书内链接和脚注跳到锚点，之后可以“回到我读到的地方”。
+- **TXT**（以及示例书）：由 `ChapterTextBuilder` 生成“纯文本 + 样式区间”，用 TextKit 排版。
 
 ## 每本书的存储
 
@@ -39,7 +41,7 @@
 | `book.json` | 原容器的文件清单：路径、顺序、去向 | 源数据 |
 | `docs/<n>.json` | 章节文档的 XML 树：保留带前缀的名字、全部属性（含 class/id/epub:type）、命名空间声明、注释、处理指令、doctype | 源数据 |
 | `res/<n>` | 其余全部文件，逐字节原样：OPF、nav/NCX、CSS、字体、图片、音视频…… | 源数据 |
-| `content.json` | 阅读用正文：纯文本 + 样式区间 + 锚点 + 来源文档 | 派生数据 |
+| `content.json` | 阅读用正文：EPUB 是每个文档的文本（只用来计算位置）、锚点与来源文档；TXT 是纯文本 + 样式区间 | 派生数据 |
 | `cover.jpg` | 书架缩略图 | 派生数据 |
 
 TXT 只把原文件存成 `res/0`。宽松解析才读得了的章节，按原字节存进 `res/`。示例书的正文由代码生成，不写到磁盘上。
