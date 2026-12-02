@@ -1,0 +1,17 @@
+import Foundation
+
+extension LibraryStore {
+    /// What the reader's web views need to show a book built for them (`BookContent.Format.web`): its stored files,
+    /// and which of them are encrypted and must not be served.
+    func webBook(for book: ReaderBook, content: BookContent) async throws -> WebBook {
+        let directory = directory(for: book.id)
+        let files = try await Task.detached(priority: .userInitiated) {
+            let package = try JSONDecoder().decode(BookPackage.self, from: Data(contentsOf: directory.package))
+            let files = PackageFiles(directory: directory, package: package)
+            let opf = try? EPUBPackageDocument(files.data, encryptionPath: files.path(matching: "meta-inf/encryption.xml"))
+            return (files, opf?.encrypted ?? [])
+        }.value
+        await WebViewPool.shared.ready()
+        return WebBook(chapters: content.chapters, files: files.0, encrypted: files.1)
+    }
+}

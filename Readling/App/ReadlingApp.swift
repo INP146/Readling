@@ -12,8 +12,17 @@ struct ReadlingApp: App {
         // UI tests launch with `-freshLibrary` to start from an empty library of their own, leaving the reader's
         // books and places alone.
         let fresh = ProcessInfo.processInfo.arguments.contains("-freshLibrary")
-        _store = State(initialValue: LibraryStore(fileURL: fresh
-            ? URL.temporaryDirectory.appending(path: UUID().uuidString).appending(path: "library.json") : nil))
+        let store = LibraryStore(fileURL: fresh
+            ? URL.temporaryDirectory.appending(path: UUID().uuidString).appending(path: "library.json") : nil)
+        _store = State(initialValue: store)
+        // UI tests launch with `-importBook <path>` to have a book of their own on the shelf, e.g. an EPUB fixture.
+        let arguments = ProcessInfo.processInfo.arguments
+        if let index = arguments.firstIndex(of: "-importBook"), index + 1 < arguments.count {
+            let url = URL(fileURLWithPath: arguments[index + 1])
+            Task { @MainActor in _ = try? await store.importBook(url: url) }
+        }
+        // EPUBs are read in web views; the first one takes a while to start, so it starts now.
+        Task { @MainActor in WebViewPool.shared.prewarm() }
     }
 
     var body: some Scene {
