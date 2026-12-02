@@ -119,7 +119,31 @@ struct ReaderBook: Codable, Identifiable, Equatable, Sendable {
 }
 
 struct BookContent: Codable, Sendable {
+    /// How the chapters are read.
+    enum Format: String, Codable, Sendable {
+        /// Text laid out by the app (TXT books, the sample, and EPUBs built before web reading): `text` is what is shown.
+        case text
+        /// Documents shown in a web view (EPUB): `text` is each document's text as `DocumentText` counts it.
+        case web
+    }
+
     var chapters: [ReaderChapter]
+    var format: Format = .text
+
+    init(chapters: [ReaderChapter], format: Format = .text) {
+        self.chapters = chapters
+        self.format = format
+    }
+
+    private enum CodingKeys: String, CodingKey { case chapters, format }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        chapters = try container.decode([ReaderChapter].self, forKey: .chapters)
+        // Absent in text built before web reading; a format this version doesn't know reads as text it can't show well,
+        // but data newer than the app never gets this far (docs/data-versioning.md 3.6).
+        format = (try? container.decodeIfPresent(String.self, forKey: .format)).flatMap { $0.flatMap(Format.init(rawValue:)) } ?? .text
+    }
 
     /// Where a link into the book lands: the chapter that holds the fragment, else the start of the document.
     func location(ofPath path: String, fragment: String?) -> (chapter: Int, offset: Int)? {
