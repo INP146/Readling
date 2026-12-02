@@ -1,0 +1,326 @@
+// The reader's side of a chapter page (see docs/epub-webview-design.md). Runs in its own content world; the book's
+// own scripts are off. Everything the app stores counts UTF-16 offsets in the chapter's document text: every text
+// node under <body> in document order, run together, skipping script, style and template — the rule Swift's
+// `DocumentText` follows. Nothing here may change that text: marks use the CSS Custom Highlight API.
+(() => {
+  'use strict';
+  const SKIPPED = new Set(['script', 'style', 'template']);
+  const WORD = /[A-Za-z]+(?:['’‐‑-][A-Za-z]+)*/g;
+  const post = (message) => window.webkit.messageHandlers.readling.postMessage(message);
+  const textRoot = () => document.body || document.documentElement;
+
+  // MARK: Document text
+
+  let nodes = null;
+  let starts = null;
+  let total = 0;
+
+  function index() {
+    if (nodes) return;
+    nodes = [];
+    starts = [];
+    total = 0;
+    const walk = (element) => {
+      for (let node = element.firstChild; node; node = node.nextSibling) {
+        if (node.nodeType === Node.TEXT_NODE || node.nodeType === Node.CDATA_SECTION_NODE) {
+          nodes.push(node);
+          starts.push(total);
+          total += node.data.length;
+        } else if (node.nodeType === Node.ELEMENT_NODE && !SKIPPED.has(node.localName)) {
+          walk(node);
+        }
+      }
+    };
+    walk(textRoot());
+  }
+
+  function domText() {
+    index();
+    return nodes.map((node) => node.data).join('');
+  }
+
+  /// The text node holding `offset`, and the offset inside it.
+  function locate(offset) {
+    index();
+    if (!nodes.length) return null;
+    const target = Math.max(0, Math.min(offset, total));
+    let low = 0;
+    let high = nodes.length - 1;
+    while (low < high) {
+      const mid = (low + high + 1) >> 1;
+      if (starts[mid] <= target) low = mid; else high = mid - 1;
+    }
+    // An offset at the very end of a node belongs to the next one, where the following text is.
+    while (low + 1 < nodes.length && target - starts[low] >= nodes[low].data.length && starts[low + 1] === target) low++;
+    return { node: nodes[low], offset: Math.min(target - starts[low], nodes[low].data.length) };
+  }
+
+  /// The document-text offset of a DOM boundary point.
+  function offsetOf(container, offset) {
+    index();
+    if (container.nodeType === Node.TEXT_NODE || container.nodeType === Node.CDATA_SECTION_NODE) {
+      const at = nodes.indexOf(container);
+      if (at >= 0) return starts[at] + offset;
+    }
+    const point = document.createRange();
+    point.setStart(container, offset);
+    let low = 0;
+    let high = nodes.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (point.comparePoint(nodes[mid], 0) < 0) low = mid + 1; else high = mid;
+    }
+    return low < nodes.length ? starts[low] : total;
+  }
+
+  function rangeOf(offset, length) {
+    const start = locate(offset);
+    const end = locate(offset + length);
+    if (!start || !end) return null;
+    const range = document.createRange();
+    range.setStart(start.node, start.offset);
+    range.setEnd(end.node, end.offset);
+    return range;
+  }
+
+  /// A visible rectangle for the text at or after `offset` (white space between blocks has none), in page
+  /// coordinates: client rectangles moved by the scroll position.
+  function rectAt(offset) {
+    index();
+    for (let step = 0; step < 400 && offset + step < total; step++) {
+      const range = rangeOf(offset + step, 1);
+      if (!range) break;
+      for (const rect of range.getClientRects()) {
+        if (rect.width > 0 && rect.height > 0) {
+          return { left: rect.left + window.scrollX, top: rect.top + window.scrollY, right: rect.right + window.scrollX,
+                   bottom: rect.bottom + window.scrollY };
+        }
+      }
+    }
+    return null;
+  }
+
+  /// The first offset where `reached(rect)` holds; it must not hold before and then fail later.
+  function firstOffset(reached) {
+    index();
+    let low = 0;
+    let high = total;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      const rect = rectAt(mid);
+      if (!rect || reached(rect)) high = mid; else low = mid + 1;
+    }
+    return low;
+  }
+
+  // MARK: Words and sentences
+
+  /// The sentence around `offset` of a text node, from its block. Line breaks in the source are spaces once laid
+  /// out, but the segmenter would end sentences at them.
+  function sentenceAround(node, offset) {
+    let block = node.parentElement;
+    while (block && block !== textRoot() && getComputedStyle(block).display.startsWith('inline')) block = block.parentElement;
+    if (!block) return '';
+    const before = document.createRange();
+    before.setStart(block, 0);
+    before.setEnd(node, offset);
+    const at = before.toString().length;
+    const text = block.textContent.replace(/\s/g, ' ');
+    const hit = new Intl.Segmenter('en', { granularity: 'sentence' }).segment(text).containing(Math.min(at, text.length - 1));
+    return hit ? hit.segment.trim().replace(/\s+/g, ' ') : '';
+  }
+
+  function clientRect(range) {
+    const rect = range.getBoundingClientRect();
+    return [rect.left, rect.top, rect.width, rect.height];
+  }
+
+  /// The word under a point in the page's client coordinates.
+  function wordAt(x, y) {
+    const caret = document.caretRangeFromPoint(x, y);
+    if (!caret || caret.startContainer.nodeType !== Node.TEXT_NODE) return null;
+    const node = caret.startContainer;
+    WORD.lastIndex = 0;
+    let match;
+    while ((match = WORD.exec(node.data))) {
+      const start = match.index;
+      const end = start + match[0].length;
+      if (caret.startOffset < start || caret.startOffset > end) continue;
+      const range = document.createRange();
+      range.setStart(node, start);
+      range.setEnd(node, end);
+      const rect = range.getBoundingClientRect();
+      if (x < rect.left - 4 || x > rect.right + 4 || y < rect.top - 4 || y > rect.bottom + 4) return null;
+      return { range, node, start, end };
+    }
+    return null;
+  }
+
+  function describe(range) {
+    const start = offsetOf(range.startContainer, range.startOffset);
+    const end = offsetOf(range.endContainer, range.endOffset);
+    const node = range.startContainer;
+    return {
+      text: range.toString(),
+      offset: start,
+      length: Math.max(0, end - start),
+      sentence: node.nodeType === Node.TEXT_NODE ? sentenceAround(node, range.startOffset) : '',
+      rect: clientRect(range),
+    };
+  }
+
+  // MARK: Layout
+
+  /// Resolves once the next frame is painted; a page not in a window paints no frames, so not later than 100 ms.
+  function painted() {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, 100);
+      requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timer); resolve(); }));
+    });
+  }
+
+  let paged = true;
+
+  // Paged chapters are laid out in columns one page wide, after one blank page and before another, in a view three
+  // pages wide: page N is the middle third when scrolled to N pages, with its neighbours painted on either side.
+  let width = window.innerWidth;
+  function pageWidth() { return width; }
+
+  function pageCount() {
+    if (!paged) return 1;
+    return Math.max(1, Math.round(document.scrollingElement.scrollWidth / pageWidth()) - 2);
+  }
+
+  function configure(settings) {
+    const style = document.documentElement.style;
+    for (const [name, value] of Object.entries(settings.variables || {})) style.setProperty(name, value);
+    paged = settings.paged;
+    width = settings.pageWidth || window.innerWidth;
+    document.documentElement.classList.toggle('readling-paged', paged);
+    document.documentElement.classList.toggle('readling-scroll', !paged);
+    document.documentElement.classList.toggle('readling-dark', !!settings.dark);
+    return painted().then(() => pageCount());
+  }
+
+  function setSelectable(selectable) {
+    document.documentElement.classList.toggle('readling-locked', !selectable);
+    if (!selectable) clearSelection();
+  }
+
+  /// Scrolls to a page and resolves once WebKit has painted it.
+  function showPage(page) {
+    document.scrollingElement.scrollLeft = page * pageWidth();
+    return painted().then(() => page);
+  }
+
+  function pageOf(offset) {
+    const rect = rectAt(offset);
+    if (!rect) return 0;
+    return Math.max(0, Math.min(pageCount() - 1, Math.floor((rect.left - pageWidth() + 1) / pageWidth())));
+  }
+
+  /// Where a page's text starts.
+  function pageStart(page) {
+    if (page <= 0) return 0;
+    const left = (page + 1) * pageWidth();
+    return firstOffset((rect) => rect.right > left + 1);
+  }
+
+  /// Scroll mode: the first text below the top inset.
+  function offsetAtTop(inset) {
+    const top = window.scrollY + inset;
+    return firstOffset((rect) => rect.bottom > top + 1);
+  }
+
+  function scrollToOffset(offset, inset) {
+    const rect = rectAt(offset);
+    window.scrollTo(0, Math.max(0, rect ? rect.top - inset : 0));
+  }
+
+  // MARK: Marks
+
+  function mark(name, spans) {
+    if (!window.CSS || !CSS.highlights) return;
+    const ranges = spans.map(([offset, length]) => rangeOf(offset, length)).filter(Boolean);
+    if (ranges.length) CSS.highlights.set(name, new Highlight(...ranges)); else CSS.highlights.delete(name);
+  }
+
+  let flashTimer = null;
+  function flash(offset, length) {
+    clearTimeout(flashTimer);
+    mark('readling-flash', [[offset, length]]);
+    flashTimer = setTimeout(() => mark('readling-flash', []), 1400);
+  }
+
+  // MARK: Touch
+
+  // A tap is the app's to interpret (turn, toolbars, link), except that a second tap on a word selects it.
+  let lastTap = null;
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest && event.target.closest('a[href]');
+    if (link) {
+      event.preventDefault();
+      post({ type: 'link', href: new URL(link.getAttribute('href'), document.baseURI).href });
+      return;
+    }
+    const now = Date.now();
+    const double = lastTap && now - lastTap.time < 400 && Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y) < 30;
+    lastTap = double ? null : { time: now, x: event.clientX, y: event.clientY };
+    if (double) {
+      post({ type: 'doubletap' });
+      const word = wordAt(event.clientX, event.clientY);
+      if (word) {
+        const selection = document.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(word.range);
+        return;
+      }
+    }
+    post({ type: 'tap', x: event.clientX, y: event.clientY, selected: !document.getSelection().isCollapsed });
+  }, true);
+
+  // Selecting is looking up; a selection is reported once it has been still for a moment.
+  let selectionTimer = null;
+  let reported = false;
+  document.addEventListener('selectionchange', () => {
+    clearTimeout(selectionTimer);
+    selectionTimer = setTimeout(() => {
+      const selection = document.getSelection();
+      if (!selection || selection.isCollapsed || !selection.rangeCount) {
+        if (reported) post({ type: 'deselect' });
+        reported = false;
+        return;
+      }
+      const range = selection.getRangeAt(0);
+      if (!range.toString().trim()) return;
+      reported = true;
+      post(Object.assign({ type: 'select' }, describe(range)));
+    }, 280);
+  });
+
+  /// Selects the word at a point, as a long press there does; for a press that began before the page could take it.
+  /// Like the system's, a press between lines or words takes the word nearest to it.
+  function selectWordAt(x, y) {
+    let word = null;
+    for (const [dx, dy] of [[0, 0], [0, -10], [0, 10], [-12, 0], [12, 0], [0, -20], [0, 20], [-24, 0], [24, 0]]) {
+      word = wordAt(x + dx, y + dy);
+      if (word) break;
+    }
+    if (!word) return false;
+    const selection = document.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(word.range);
+    return true;
+  }
+
+  function clearSelection() {
+    reported = false;
+    document.getSelection().removeAllRanges();
+  }
+
+  window.readling = { domText, configure, showPage, pageCount, pageOf, pageStart, offsetAtTop, scrollToOffset, mark, flash,
+                      clearSelection, selectWordAt, setSelectable, rectAt, total: () => { index(); return total; } };
+
+  const ready = () => post({ type: 'ready', href: location.href });
+  (document.fonts ? document.fonts.ready : Promise.resolve()).then(ready);
+})();
