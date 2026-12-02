@@ -192,6 +192,17 @@ struct PackageFiles {
         return try Data(contentsOf: url)
     }
 
+    /// A chapter document as the reader shows it: the stored tree; for one stored as bytes, those bytes parsed as XML,
+    /// or leniently when they aren't. The web view gets this tree written out, so it is also what chapter text is
+    /// counted in. Nil when the bytes aren't text at all.
+    func page(_ path: String) throws -> XMLDocumentFile? {
+        if let entry = entries[path], entry.isDocument { return try storedTree(entry) }
+        let bytes = try data(path, BookImporter.maximumDocumentBytes)
+        if let document = try? XMLTree.parse(bytes) { return XMLDocumentFile(doctype: document.doctype, root: document) }
+        guard let source = BookImporter.decodeText(bytes) else { return nil }
+        return XMLDocumentFile(doctype: nil, root: try LenientHTML.tree(source))
+    }
+
     /// A file as an XML tree: the stored tree for a document, else its bytes parsed.
     func tree(_ path: String) throws -> XMLTree.Node {
         if let entry = entries[path], entry.isDocument { return try storedTree(entry).root }
