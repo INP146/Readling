@@ -277,8 +277,8 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
         web.whenLaidOut { [weak self] in
             Task { @MainActor in
                 guard let self, serial == self.showSerial else { return }
-                let index = await web.page(of: offset)
-                guard serial == self.showSerial else { return }
+                // Nil if the chapter's process ended meanwhile; it reopens here once loaded again (`reloading`).
+                guard let index = await web.page(of: offset), serial == self.showSerial else { return }
                 self.anchor = offset
                 self.lastReported = nil
                 self.detachLive()
@@ -304,6 +304,7 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
         let web = WebChapter(number: number, book: config.book, frame: liveFrame)
         web.onEvent = { [weak self] web, event in self?.handle(event, from: web) }
         web.onLaidOut = { [weak self] web in self?.laidOut(web) }
+        web.onReload = { [weak self] web in self?.reloading(web) }
         web.setSelectable(config.interactive)
         web.learningForms = config.learningForms
         web.webView.tintColor = config.palette.accent
@@ -322,6 +323,13 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
         requestBoundaryPictures()
         refreshNeighbours()
         render()
+    }
+
+    /// A chapter's web content process ended and it is loading again. Its pictures still hold: the layout is the
+    /// same. The chapter being read reopens where reading was once laid out; the page shows its picture till then.
+    private func reloading(_ web: WebChapter) {
+        guard lives[web.number] === web, web.number == chapter else { return }
+        reopen(at: anchor, in: chapter, flash: false)
     }
 
     /// Keeps the chapters either side of the one being read loaded, and lets go of those further away: their web
@@ -620,7 +628,10 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
         guard key != lastReported, let web = lives[key.chapter] else { return }
         lastReported = key
         Task { @MainActor in
-            let offset = await web.start(ofPage: key.page)
+            guard let offset = await web.start(ofPage: key.page) else {
+                if self.lastReported == key { self.lastReported = nil } // Reported once the page can say.
+                return
+            }
             guard self.lastReported == key else { return }
             self.anchor = offset
             self.config.onPosition(offset, Double(key.page + 1) / Double(count))

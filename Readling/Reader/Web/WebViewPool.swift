@@ -9,7 +9,7 @@ import WebKit
 /// (`BookSchemeHandler`), the reader's script and style, and where the pages' messages go. A book's own scripts never
 /// run, and nothing is loaded from the network.
 @MainActor
-final class WebViewPool: NSObject, WKScriptMessageHandler {
+final class WebViewPool: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     static let shared = WebViewPool()
 
     let handler = BookSchemeHandler()
@@ -69,6 +69,7 @@ final class WebViewPool: NSObject, WKScriptMessageHandler {
         view.scrollView.backgroundColor = .clear
         view.scrollView.contentInsetAdjustmentBehavior = .never
         view.allowsLinkPreview = false
+        view.navigationDelegate = self
         #if DEBUG
         view.isInspectable = true
         #endif
@@ -108,6 +109,16 @@ final class WebViewPool: NSObject, WKScriptMessageHandler {
     func closed(book: String) {
         handler.remove(book)
         if chapters.isEmpty, idle.count > Self.keptWithoutBook { idle.removeLast(idle.count - Self.keptWithoutBook) }
+    }
+
+    /// The system ends web content processes when memory runs short, and those of an app long in the background.
+    /// The view shows nothing until it loads again: a chapter loads itself again, an idle view its empty page.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if let chapter = chapters[ObjectIdentifier(webView)] {
+            chapter.contentProcessEnded()
+        } else if idle.contains(webView) {
+            rest(webView)
+        }
     }
 
     func register(_ chapter: WebChapter) { chapters[ObjectIdentifier(chapter.webView)] = chapter }

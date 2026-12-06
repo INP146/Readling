@@ -165,6 +165,7 @@ final class WebScrollController: UIViewController {
         web.webView.tintColor = config.palette.accent
         web.onEvent = { [weak self] web, event in self?.handle(event, from: web) }
         web.onLaidOut = { [weak self] web in self?.laidOut(web) }
+        web.onReload = { [weak self] web in self?.reloading(web) }
         web.setSelectable(config.interactive)
         stage.addSubview(web.webView)
         lives[number] = web
@@ -216,6 +217,14 @@ final class WebScrollController: UIViewController {
                 web.webView.alpha = 1
             }
         }
+    }
+
+    /// A chapter's web content process ended and it is loading again; once laid out it goes back to its place
+    /// (`laidOut`), the one being read to `anchor`. A neighbour can't be turned to till then.
+    private func reloading(_ web: WebChapter) {
+        guard lives[web.number] === web else { return }
+        placed.remove(web.number)
+        if web.number == chapter { cancelReport() }
     }
 
     /// Keeps the chapters either side of the one being read loaded, and lets go of those further away: their web
@@ -371,6 +380,9 @@ final class WebScrollController: UIViewController {
             let offset = await web.offsetAtTop(inset: self.topInset)
             guard !Task.isCancelled, self.chapter == number, self.lives[number] === web else { return }
             self.report = nil
+            // The page couldn't say (its process ended): reading is still at `anchor`, and is reported from
+            // there once the chapter is laid out again.
+            guard let offset else { self.reportAgain = false; return }
             if self.reportAgain {
                 self.reportAgain = false
                 self.reportSoon()

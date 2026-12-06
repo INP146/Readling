@@ -37,7 +37,7 @@ struct WebTextTests {
         #expect(count > 6)
         var last = -1
         for page in 0..<count {
-            let start = await chapter.start(ofPage: page)
+            let start = try #require(await chapter.start(ofPage: page))
             #expect(start > last, "page \(page) starts at \(start), after \(last)")
             #expect(await chapter.page(of: start) == page, "page \(page) starts at \(start)")
             last = start
@@ -60,6 +60,33 @@ struct WebTextTests {
         let words = try #require(await chapter.pageWords())
         #expect(words.map { (text as NSString).substring(with: $0) }
                 == ["Chapter", "One", "Alice", "was", "a", "Word", "in", "a", "café", "Next", "One", "two", "Shown", "end"])
+    }
+
+    /// The system ends web content processes when memory runs short. The chapter loads itself again, laid out as
+    /// before; while it is loading it knows no places, rather than making one up.
+    @Test func loadsAgainAfterItsProcessEnds() async throws {
+        let paragraph = "<p>" + String(repeating: "Alice was beginning to get very tired of sitting by her sister on the bank. ", count: 6) + "</p>"
+        let (chapter, text) = try await open(body: String(repeating: paragraph, count: 8))
+        defer { chapter.close() }
+        let count = try #require(chapter.pageCount)
+        let start = try #require(await chapter.start(ofPage: 2))
+        let kill = NSSelectorFromString("_killWebContentProcess")
+        // WebKit's own testing call. Should it go, this fails rather than passing without ending anything.
+        try #require(chapter.webView.responds(to: kill))
+        var reloads = 0
+        var layouts = 0
+        chapter.onReload = { _ in reloads += 1 }
+        chapter.onLaidOut = { _ in layouts += 1 }
+        chapter.webView.perform(kill)
+        for _ in 0..<100 where reloads == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(reloads == 1)
+        #expect(chapter.pageCount == nil)
+        #expect(await chapter.start(ofPage: 2) == nil)
+        #expect(await chapter.laidOut())
+        #expect(layouts == 1)
+        #expect(chapter.pageCount == count)
+        #expect(await chapter.documentText() == text)
+        #expect(await chapter.start(ofPage: 2) == start)
     }
 
     /// Whoever waits for a chapter's layout is let go when the chapter is closed first.
