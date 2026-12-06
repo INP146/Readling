@@ -108,7 +108,9 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
         super.viewDidLoad()
         view.backgroundColor = .clear
         view.accessibilityIdentifier = "reading-pages"
+        // Hidden until revealed, from touches (a view this faint takes none) and from VoiceOver alike.
         view.alpha = 0
+        view.accessibilityElementsHidden = true
         Task { @MainActor [weak self] in
             // Should the first page never take its web view, the surface isn't kept from view for long.
             try? await Task.sleep(for: .seconds(1.5))
@@ -195,7 +197,9 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
     private func reveal() {
         guard !opened else { return }
         opened = true
-        UIView.animate(withDuration: 0.15) { self.view.alpha = 1 }
+        view.accessibilityElementsHidden = false
+        // A turn may start while it fades in.
+        UIView.animate(withDuration: 0.15, delay: 0, options: [.allowUserInteraction]) { self.view.alpha = 1 }
     }
 
     func close() {

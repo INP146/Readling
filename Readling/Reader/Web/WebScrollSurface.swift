@@ -204,7 +204,7 @@ final class WebScrollController: UIViewController {
                 guard self.lives[number] === web, number == self.chapter else { return }
                 if !self.opened {
                     self.opened = true
-                    UIView.animate(withDuration: 0.15) { web.webView.alpha = 1 }
+                    UIView.animate(withDuration: 0.15, delay: 0, options: [.allowUserInteraction]) { web.webView.alpha = 1 }
                     self.observe()
                     if self.pendingJump != nil { self.runPendingJump() }
                 }
