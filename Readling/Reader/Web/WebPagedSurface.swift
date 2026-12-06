@@ -74,6 +74,9 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
     private var attaching: Task<Void, Never>?
     private var style: WebChapterStyle?
     private var renderedKey: RenderKey?
+    /// Whether the first page has been shown with its web view in it. Until then the surface is see-through: the live
+    /// web views loading on the stage, and the first page still empty, are not to be seen.
+    private var opened = false
     /// The place to keep on screen when pages are laid out again.
     private var anchor: Int
     private var chapter: Int
@@ -105,6 +108,12 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
         super.viewDidLoad()
         view.backgroundColor = .clear
         view.accessibilityIdentifier = "reading-pages"
+        view.alpha = 0
+        Task { @MainActor [weak self] in
+            // Should the first page never take its web view, the surface isn't kept from view for long.
+            try? await Task.sleep(for: .seconds(1.5))
+            self?.reveal()
+        }
         stage.clipsToBounds = true
         stage.isUserInteractionEnabled = false
         stage.accessibilityElementsHidden = true
@@ -178,6 +187,12 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
         }
         renderIfNeeded()
         if value.autoTurnInterval != autoTurn?.interval { restartAutoTurn() }
+    }
+
+    private func reveal() {
+        guard !opened else { return }
+        opened = true
+        UIView.animate(withDuration: 0.15) { self.view.alpha = 1 }
     }
 
     func close() {
@@ -372,6 +387,7 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
             guard !Task.isCancelled, self.currentPage === page, !self.pagerBusy(tapping: true) else { return }
             page.host(web, frame: self.liveFrame, pageCount: count)
             self.livePage = page
+            self.reveal()
             self.reportPosition(WebPageKey(chapter: page.chapter, page: index), count: count)
             self.keepNeighbours()
             await self.takePictures(around: WebPageKey(chapter: page.chapter, page: index), from: web)

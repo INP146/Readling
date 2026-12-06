@@ -187,7 +187,7 @@ struct ReaderView: View {
                 ContentUnavailableView("无法打开这本书", systemImage: "exclamationmark.triangle", description: Text(loadError))
             } else {
                 // A book whose text a migration asked to rebuild is rebuilt before it opens.
-                ProgressView(store.rebuild.pending.contains(bookID) ? "正在按新版本更新这本书…" : "正在打开…")
+                DelayedProgress(title: store.rebuild.pending.contains(bookID) ? "正在按新版本更新这本书…" : "正在打开…")
             }
         }
     }
@@ -823,5 +823,20 @@ struct ToastLabel: View {
             .background(.regularMaterial, in: Capsule())
             .transition(.move(edge: .top).combined(with: .opacity))
             .accessibilityIdentifier("toast")
+    }
+}
+
+/// A progress view that shows only once waiting has gone on for a moment: a book that opens at once doesn't flash it.
+private struct DelayedProgress: View {
+    let title: LocalizedStringKey
+    @State private var shown = false
+
+    var body: some View {
+        ProgressView(title)
+            .opacity(shown ? 1 : 0)
+            .task {
+                try? await Task.sleep(for: .milliseconds(400))
+                withAnimation(.easeIn(duration: 0.2)) { shown = true }
+            }
     }
 }
