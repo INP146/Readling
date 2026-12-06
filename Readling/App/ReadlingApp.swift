@@ -21,8 +21,8 @@ struct ReadlingApp: App {
             let url = URL(fileURLWithPath: arguments[index + 1])
             Task { @MainActor in _ = try? await store.importBook(url: url) }
         }
-        // EPUBs are read in web views; the first one takes a while to start, so it starts now.
-        Task { @MainActor in WebViewPool.shared.prewarm() }
+        // EPUBs are read in web views; the first one takes a while to start, so it starts now if there is an EPUB.
+        Task { @MainActor in await store.prewarmWebViews() }
     }
 
     var body: some Scene {

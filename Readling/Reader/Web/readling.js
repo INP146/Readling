@@ -5,7 +5,8 @@
 (() => {
   'use strict';
   const SKIPPED = new Set(['script', 'style', 'template']);
-  const WORD = /[A-Za-z]+(?:['’‐‑-][A-Za-z]+)*/g;
+  // Words in the Latin alphabet, accents included (café, naïve): what the dictionary and the word list hold.
+  const WORD = /[\p{Script=Latin}\p{M}]+(?:['’‐‑-][\p{Script=Latin}\p{M}]+)*/gu;
   const post = (message) => window.webkit.messageHandlers.readling.postMessage(message);
   const textRoot = () => document.body || document.documentElement;
 
@@ -100,24 +101,50 @@
     return range;
   }
 
-  /// A visible rectangle for the text at or after `offset` (white space between blocks has none), in page
-  /// coordinates: client rectangles moved by the scroll position.
-  function rectAt(offset) {
-    index();
-    for (let step = 0; step < 400 && offset + step < total; step++) {
-      const range = rangeOf(offset + step, 1);
-      if (!range) break;
-      for (const rect of range.getClientRects()) {
-        if (rect.width > 0 && rect.height > 0) {
-          return { left: rect.left + window.scrollX, top: rect.top + window.scrollY, right: rect.right + window.scrollX,
-                   bottom: rect.bottom + window.scrollY };
-        }
+  /// Text nodes found to have no boxes at the current layout (hidden, or white space between blocks), so they
+  /// are asked only once.
+  let boxless = null;
+
+  function visibleRect(range) {
+    for (const rect of range.getClientRects()) {
+      if (rect.width > 0 && rect.height > 0) {
+        return { left: rect.left + window.scrollX, top: rect.top + window.scrollY, right: rect.right + window.scrollX,
+                 bottom: rect.bottom + window.scrollY };
       }
     }
     return null;
   }
 
-  /// The first offset where `reached(rect)` holds; it must not hold before and then fail later.
+  /// A visible rectangle for the first text shown at or after `offset`, in page coordinates: client rectangles
+  /// moved by the scroll position. Text that isn't shown (white space between blocks, anything `display: none`,
+  /// however long) is passed over; null only when nothing is shown from there to the chapter's end. The rectangle
+  /// may run on to the end of the text's line.
+  function rectAt(offset) {
+    index();
+    if (!nodes.length) return null;
+    if (!boxless) boxless = new Uint8Array(nodes.length);
+    const target = Math.max(0, offset);
+    const range = document.createRange();
+    let from = target - starts[nodeAt(target)];
+    for (let at = nodeAt(target); at < nodes.length; at++, from = 0) {
+      const node = nodes[at];
+      const length = node.data.length;
+      if (from >= length || boxless[at]) continue;
+      // The text right there first: a long node has a rectangle for every line after it.
+      for (const end of [Math.min(length, from + 64), length]) {
+        range.setStart(node, from);
+        range.setEnd(node, end);
+        const rect = visibleRect(range);
+        if (rect) return rect;
+        if (end === length) break;
+      }
+      if (from === 0) boxless[at] = 1;
+    }
+    return null;
+  }
+
+  /// The first offset where `reached(rect)` holds; it must not hold before and then fail later. Text that isn't
+  /// shown counts as where the next shown text is, so it never stands in the way.
   function firstOffset(reached) {
     index();
     let low = 0;
@@ -154,6 +181,68 @@
       last = end;
     }
     return first < 0 ? '' : text.slice(first, last).trim().replace(/\s+/g, ' ');
+  }
+
+  /// Offsets in the document text where one piece of laid-out text ends and another starts: the edges of every
+  /// element that isn't part of its line (blocks, cells, list items, line breaks, pictures). The text itself has
+  /// nothing there when the source has no white space between the two, as in `<td>One</td><td>two</td>`.
+  function blockEdges() {
+    const edges = [];
+    let at = 0;
+    const walk = (element) => {
+      for (let node = element.firstChild; node; node = node.nextSibling) {
+        if (node.nodeType === Node.TEXT_NODE || node.nodeType === Node.CDATA_SECTION_NODE) {
+          at += node.data.length;
+        } else if (node.nodeType === Node.ELEMENT_NODE && !SKIPPED.has(node.localName)) {
+          const display = getComputedStyle(node).display;
+          const inLine = (display === 'inline' || display === 'contents' || display === 'ruby' || display === 'ruby-base')
+            && node.localName !== 'br' && node.localName !== 'img';
+          if (!inLine) edges.push(at);
+          walk(node);
+          if (!inLine) edges.push(at);
+        }
+      }
+    };
+    walk(textRoot());
+    return edges;
+  }
+
+  /// The chapter's words as the page shows them, as offsets and lengths in the document text. A word runs across
+  /// inline elements (a drop cap, an italic syllable) but never from one block into the next. A book's own style
+  /// decides what is a block and the reader's settings don't change it, so the words are found once.
+  let wordList = null;
+  function words() {
+    if (wordList) return wordList;
+    const text = domText();
+    const offsets = [];
+    const lengths = [];
+    let start = 0;
+    for (const edge of blockEdges().concat([text.length])) {
+      if (edge <= start) continue;
+      const piece = text.slice(start, edge);
+      WORD.lastIndex = 0;
+      let match;
+      while ((match = WORD.exec(piece))) {
+        offsets.push(start + match.index);
+        lengths.push(match[0].length);
+      }
+      start = edge;
+    }
+    wordList = { offsets, lengths };
+    return wordList;
+  }
+
+  /// The word holding `offset` as [offset, length], or the one character there.
+  function wordHolding(offset) {
+    const { offsets, lengths } = words();
+    let low = 0;
+    let high = offsets.length - 1;
+    while (low < high) {
+      const mid = (low + high + 1) >> 1;
+      if (offsets[mid] <= offset) low = mid; else high = mid - 1;
+    }
+    if (offsets.length && offsets[low] <= offset && offset < offsets[low] + lengths[low]) return [offsets[low], lengths[low]];
+    return [offset, 1];
   }
 
   function clientRect(range) {
@@ -226,6 +315,7 @@
     const style = document.documentElement.style;
     for (const [name, value] of Object.entries(settings.variables || {})) style.setProperty(name, value);
     paged = settings.paged;
+    boxless = null;
     width = settings.pageWidth || window.innerWidth;
     document.documentElement.classList.toggle('readling-paged', paged);
     document.documentElement.classList.toggle('readling-scroll', !paged);
@@ -284,7 +374,7 @@
   let flashTimer = null;
   function flash(offset, length) {
     clearTimeout(flashTimer);
-    mark('readling-flash', [[offset, length]]);
+    mark('readling-flash', [length > 0 ? [offset, length] : wordHolding(offset)]);
     flashTimer = setTimeout(() => mark('readling-flash', []), 1600);
   }
 
@@ -361,7 +451,7 @@
   }
 
   window.readling = { domText, configure, showPage, pageCount, pageOf, pageStart, offsetAtTop, scrollToOffset, scrollToEnd, mark, flash,
-                      clearSelection, selectWordAt, setSelectable, rectAt, total: () => { index(); return total; } };
+                      clearSelection, selectWordAt, setSelectable, rectAt, words, total: () => { index(); return total; } };
 
   const ready = () => post({ type: 'ready', href: location.href });
   (document.fonts ? document.fonts.ready : Promise.resolve()).then(ready);

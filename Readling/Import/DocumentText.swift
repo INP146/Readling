@@ -8,7 +8,8 @@ import Foundation
 /// place on both sides; `DocumentTextTests` holds the two to each other in a real web view. The page is our own
 /// serialization of the stored tree, parsed by WebKit as XML, so its text nodes are the tree's.
 enum DocumentText {
-    /// Elements whose text is never shown. Matched by local name, as the script's `localName` does.
+    /// Elements whose text is never shown. Matched by local name exactly as written, as the script's `localName`
+    /// does: the page is XML, where `<Style>` is not a style sheet and its text is shown.
     static let skippedElements: Set<String> = ["script", "style", "template"]
 
     struct Extracted: Equatable {
@@ -30,8 +31,8 @@ enum DocumentText {
         var anchors: [String: Int] = [:]
         var pictures = false
         func walk(_ node: XMLTree.Node) {
+            guard !skippedElements.contains(node.name) else { return }
             let name = node.name.lowercased()
-            guard !skippedElements.contains(name) else { return }
             if ["img", "image", "svg", "video", "math", "object", "canvas"].contains(name) { pictures = true }
             for key in ["id", "name"] where key == "id" || name == "a" {
                 if let value = node.attribute(key), !value.isEmpty, anchors[value] == nil { anchors[value] = length }

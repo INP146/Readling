@@ -1,5 +1,5 @@
 {
-  "originHash" : "886e29aec27eade4d07a669f50aa7db9cc09b5ef67e3d919d2d9f2e2ba95a6f8",
+  "originHash" : "41f1de270d585f5535e2dfbedd61df9a627c48d0fca8cbbf697441e562dae4cf",
   "pins" : [
     {
       "identity" : "swiftmath",
@@ -7,6 +7,15 @@
       "location" : "https://github.com/mgriebling/SwiftMath.git",
       "state" : {
         "revision" : "6b06a9f9c02e319b340934a1be9d1b2b7826656c"
+      }
+    },
+    {
+      "identity" : "swiftsoup",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/scinfu/SwiftSoup.git",
+      "state" : {
+        "revision" : "83ccafb50878ed7ea8886f4a3b107fa4caece252",
+        "version" : "2.14.5"
       }
     },
     {

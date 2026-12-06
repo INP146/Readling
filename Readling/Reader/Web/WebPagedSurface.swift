@@ -166,17 +166,20 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
         }
         if old.interactive != value.interactive { lives.values.forEach { $0.setSelectable(value.interactive) } }
         if old.learningForms != value.learningForms {
-            for (number, web) in lives where web.pageCount != nil {
-                web.mark("readling-learning", marks(for: number))
-                refreshPictures(of: number)
+            for web in lives.values { web.learningForms = value.learningForms }
+            Task { @MainActor in
+                for (number, web) in self.lives where web.pageCount != nil {
+                    await web.markLearning()
+                    if self.lives[number] === web { self.refreshPictures(of: number) }
+                }
+                self.requestBoundaryPictures()
             }
-            requestBoundaryPictures()
         }
         if value.chapterIndex != chapter, renderedKey != nil {
             // Opened elsewhere by the contents or the progress bar; turns into a chapter report their own index first.
             chapter = value.chapterIndex
             pendingJump = nil
-            reopen(at: max(0, value.initialOffset), in: chapter, flash: nil)
+            reopen(at: max(0, value.initialOffset), in: chapter, flash: false)
         }
         if let jump = value.jump, jump.id != lastJumpID {
             lastJumpID = jump.id
@@ -262,12 +265,12 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
             web.apply(key.style)
         }
         for page in pages { page.restyle(palette: config.palette); page.picture = nil }
-        reopen(at: anchor, in: chapter, flash: nil)
+        reopen(at: anchor, in: chapter, flash: false)
         if pendingJump != nil { runPendingJump() }
     }
 
     /// Shows the page holding `offset` once the chapter is laid out, without animation.
-    private func reopen(at offset: Int, in number: Int, flash: NSRange?) {
+    private func reopen(at offset: Int, in number: Int, flash: Bool) {
         showSerial += 1
         let serial = showSerial
         guard let web = live(number) else { return }
@@ -280,7 +283,7 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
                 self.lastReported = nil
                 self.detachLive()
                 self.show(self.makePage(number, index), forward: true, animated: false)
-                if let flash { web.flash(flash) }
+                if flash { web.flashWord(at: offset) }
             }
         }
     }
@@ -288,15 +291,8 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
     private func runPendingJump() {
         guard let jump = pendingJump else { return }
         pendingJump = nil
-        let target = jump.highlight ? NSRange(location: jump.offset, length: max(1, wordLength(at: jump.offset))) : nil
         if config.chapterIndex != chapter { chapter = config.chapterIndex }
-        reopen(at: jump.offset, in: chapter, flash: target)
-    }
-
-    private func wordLength(at offset: Int) -> Int {
-        guard config.book.chapters.indices.contains(config.chapterIndex) else { return 1 }
-        let words = ReadingSurface.englishWordRanges(in: config.book.chapters[config.chapterIndex].text)
-        return words.first { NSLocationInRange(offset, $0) }?.length ?? 1
+        reopen(at: jump.offset, in: chapter, flash: jump.highlight)
     }
 
     // MARK: Live web views
@@ -309,6 +305,7 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
         web.onEvent = { [weak self] web, event in self?.handle(event, from: web) }
         web.onLaidOut = { [weak self] web in self?.laidOut(web) }
         web.setSelectable(config.interactive)
+        web.learningForms = config.learningForms
         web.webView.tintColor = config.palette.accent
         web.apply(style)
         stage.addSubview(web.webView)
@@ -320,18 +317,11 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
     /// its boundary lands on get their pictures.
     private func laidOut(_ web: WebChapter) {
         guard lives[web.number] === web, let count = web.pageCount else { return }
-        web.mark("readling-learning", marks(for: web.number))
         if web.number == chapter { keepNeighbours() }
         for page in pages where page.chapter == web.number { page.label(of: count) }
         requestBoundaryPictures()
         refreshNeighbours()
         render()
-    }
-
-    private func marks(for number: Int) -> [NSRange] {
-        guard !config.learningForms.isEmpty, config.book.chapters.indices.contains(number) else { return [] }
-        let text = config.book.chapters[number].text
-        return ReaderTextTools.markedRanges(in: text, words: ReadingSurface.englishWordRanges(in: text), forms: config.learningForms)
     }
 
     /// Keeps the chapters either side of the one being read loaded, and lets go of those further away: their web
@@ -370,7 +360,7 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
             for _ in 0..<40 where self?.pagerBusy(tapping: true) == true { try? await Task.sleep(for: .milliseconds(50)) }
             guard let self, !Task.isCancelled, !self.pagerBusy(tapping: true), let page = self.currentPage as? WebPageController,
                   self.livePage !== page, let web = self.live(page.chapter) else { return }
-            await withCheckedContinuation { continuation in web.whenLaidOut { continuation.resume() } }
+            guard await web.laidOut() else { return } // Closed before it was laid out.
             guard !Task.isCancelled, self.currentPage === page, !self.pagerBusy(tapping: true) else { return }
             // One thing scrolls a web view at a time: picture taking stops until this one is in its page.
             self.renderHolds += 1
