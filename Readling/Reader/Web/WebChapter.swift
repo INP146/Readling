@@ -115,6 +115,15 @@ enum WebChapterEvent {
     case link(URL)
 }
 
+extension WebChapterEvent {
+    /// What a `select` reports, as the reader looks it up; `view` is the web view its rectangle is in.
+    func selection(in view: UIView) -> ReadingSelection? {
+        guard case .select(let text, let sentence, let offset, let length, let rect) = self, !text.isEmpty else { return nil }
+        return ReadingSelection(text: text, sentence: sentence.isEmpty ? text : sentence, offset: offset, length: length,
+                                anchor: view.convert(rect, to: nil))
+    }
+}
+
 /// An open book as its web views see it: its chapters, and its files served while it is open.
 @MainActor
 final class WebBook {
