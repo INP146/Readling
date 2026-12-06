@@ -9,24 +9,53 @@ struct BookSearchHit: Identifiable, Sendable {
 }
 
 enum BookSearch {
-    /// Case- and diacritic-insensitive matches across chapters, in reading order.
+    /// Case- and diacritic-insensitive matches across chapters, in reading order. Any run of whitespace, in the
+    /// query or the text, matches any other: an EPUB chapter's text keeps its source file's line breaks and
+    /// indentation, which the page shows as a single space. Offsets are in the chapter's own text.
     nonisolated static func search(_ query: String, in chapters: [ReaderChapter], limit: Int = 300) -> (hits: [BookSearchHit], truncated: Bool) {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !needle.isEmpty else { return ([], false) }
+        let needle = Collapsed(query.trimmingCharacters(in: .whitespacesAndNewlines) as NSString).text
+        guard needle.length > 0 else { return ([], false) }
         var hits: [BookSearchHit] = []
         for (index, chapter) in chapters.enumerated() {
-            let text = chapter.text as NSString
+            let collapsed = Collapsed(chapter.text as NSString)
+            let text = collapsed.text
             var start = 0
             while start < text.length {
-                let found = text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive],
+                let found = text.range(of: needle as String, options: [.caseInsensitive, .diacriticInsensitive],
                                        range: NSRange(location: start, length: text.length - start))
                 guard found.location != NSNotFound else { break }
                 guard hits.count < limit else { return (hits, true) }
-                hits.append(BookSearchHit(id: hits.count, chapter: index, offset: found.location, snippet: snippet(text, around: found)))
+                hits.append(BookSearchHit(id: hits.count, chapter: index, offset: collapsed.origins[found.location],
+                                          snippet: snippet(text, around: found)))
                 start = NSMaxRange(found)
             }
         }
         return (hits, false)
+    }
+
+    /// A text with every run of whitespace replaced by one space, and where each of its UTF-16 units came from.
+    struct Collapsed {
+        let text: NSString
+        let origins: [Int]
+
+        nonisolated init(_ source: NSString) {
+            var units = [unichar](repeating: 0, count: source.length)
+            source.getCharacters(&units, range: NSRange(location: 0, length: source.length))
+            var collapsed: [unichar] = []
+            var origins: [Int] = []
+            collapsed.reserveCapacity(units.count)
+            origins.reserveCapacity(units.count)
+            var inWhitespace = false
+            for (offset, unit) in units.enumerated() {
+                let isWhitespace = Unicode.Scalar(unit).map(CharacterSet.whitespacesAndNewlines.contains) ?? false
+                if isWhitespace && inWhitespace { continue }
+                inWhitespace = isWhitespace
+                collapsed.append(isWhitespace ? 0x20 : unit)
+                origins.append(offset)
+            }
+            text = NSString(characters: collapsed, length: collapsed.count)
+            self.origins = origins
+        }
     }
 
     nonisolated private static func snippet(_ text: NSString, around match: NSRange) -> AttributedString {
@@ -35,8 +64,7 @@ enum BookSearch {
         let upperIndex = min(text.length - 1, NSMaxRange(match) + 60)
         let upper = upperIndex < NSMaxRange(match) ? NSMaxRange(match) : NSMaxRange(text.rangeOfComposedCharacterSequence(at: upperIndex))
         func clean(_ string: String) -> String {
-            string.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: ChapterTextBuilder.lineSeparator, with: " ")
-                .replacingOccurrences(of: ChapterTextBuilder.attachment, with: " ")
+            string.replacingOccurrences(of: ChapterTextBuilder.attachment, with: " ")
         }
         var result = AttributedString(lower > 0 ? "…" : "")
         result += AttributedString(clean(text.substring(with: NSRange(location: lower, length: match.location - lower))))
