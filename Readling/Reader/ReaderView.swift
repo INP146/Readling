@@ -53,6 +53,10 @@ struct ReaderView: View {
     @State private var marks: [NSRange] = []
     /// The book's web views' shared server and script, for books read as web pages (EPUB).
     @State private var webBook: WebBook?
+    /// How the surface on screen turns pages; follows the setting once a picture of the old surface covers the change.
+    @State private var surfaceTurn: PageTurn?
+    @State private var surfaceCover: SurfaceCover?
+    @State private var coverSource = SurfaceCoverSource()
 
     private enum ReaderSheet: String, Identifiable {
         case contents, search, settings
@@ -66,6 +70,7 @@ struct ReaderView: View {
     }
     private var chapterCount: Int { content?.chapters.count ?? book?.chapters.count ?? 0 }
     private var resources: URL? { book.flatMap { store.resourcesURL(for: $0) } }
+    private var turn: PageTurn { surfaceTurn ?? pageTurn }
     private var hasNext: Bool { chapter + 1 < chapterCount }
     private func neighbour(_ step: Int) -> ReaderChapter? {
         guard let content, content.chapters.indices.contains(chapter + step) else { return nil }
@@ -113,6 +118,12 @@ struct ReaderView: View {
                     .ignoresSafeArea().allowsHitTesting(false)
             }
         }
+        .overlay {
+            if let surfaceCover {
+                SurfaceCoverView(cover: surfaceCover).ignoresSafeArea().allowsHitTesting(false).transition(.opacity)
+            }
+        }
+        .background { SurfaceCoverProbe(source: coverSource).allowsHitTesting(false) }
         .preferredColorScheme(colorScheme)
         .task { await open() }
         .task(id: toast) {
@@ -122,7 +133,19 @@ struct ReaderView: View {
         }
         .onChange(of: learningForms, initial: true) { updateMarks() }
         .onChange(of: current?.id) { updateMarks() }
-        .onChange(of: pageTurn) { jump = nil } // A rebuilt surface must not replay an old jump.
+        .onChange(of: pageTurn) { old, new in
+            jump = nil // A rebuilt surface must not replay an old jump.
+            // The surface is rebuilt for the new turn and needs a moment for its first page (web chapters reload):
+            // until then the old one's picture stays up instead of the bare paper.
+            if current != nil, new != (surfaceTurn ?? old) { surfaceCover = coverSource.cover(for: new) ?? surfaceCover }
+            surfaceTurn = new
+        }
+        .task(id: surfaceCover?.id) {
+            // Should the new surface never report, the old picture doesn't stay up for long.
+            guard surfaceCover != nil else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { withAnimation(.easeOut(duration: 0.2)) { surfaceCover = nil } }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { store.persist(); ScreenBrightness.restore() } else { ScreenBrightness.reapply() }
         }
@@ -158,7 +181,7 @@ struct ReaderView: View {
                 surface(for: current)
                     // The pager and the web chapters turn into neighbouring chapters themselves, so only scrolling
                     // text rebuilds per chapter.
-                    .id(pageTurn.isPaged || webBook != nil ? pageTurn.rawValue : "\(current.id)|\(pageTurn.rawValue)")
+                    .id(turn.isPaged || webBook != nil ? turn.rawValue : "\(current.id)|\(turn.rawValue)")
                     .ignoresSafeArea()
             } else if let loadError {
                 ContentUnavailableView("无法打开这本书", systemImage: "exclamationmark.triangle", description: Text(loadError))
@@ -172,16 +195,16 @@ struct ReaderView: View {
     @ViewBuilder private func surface(for current: ReaderChapter) -> some View {
         if let webBook {
             webSurface(webBook)
-        } else if pageTurn.isPaged {
+        } else if turn.isPaged {
             PagedSurface(
                 chapter: current, chapterIndex: chapter, chapterCount: chapterCount,
                 chapters: content?.chapters ?? [],
                 layout: layout, palette: palette, backdrop: backdrop, backdropVersion: backdropVersion,
-                turn: pageTurn, initialOffset: offset, jump: jump, learningForms: learningForms,
+                turn: turn, initialOffset: offset, jump: jump, learningForms: learningForms,
                 lookingUp: lookup != nil,
                 interactive: !chromeVisible,
                 autoTurnInterval: autoRunning ? Double(34 - 3 * autoSpeed) : nil,
-                onPosition: positionChanged,
+                onPosition: reportPosition(from: turn),
                 onTapBlank: { tappedBlank() },
                 onTurn: { lookup = nil; hideChrome() },
                 onLookup: { show($0) },
@@ -203,7 +226,7 @@ struct ReaderView: View {
                 ReadingSurface(
                     chapter: current, layout: layout, palette: palette, initialOffset: offset, jump: jump, markedRanges: marks,
                     autoScrollSpeed: autoRunning ? Double(8 + 8 * autoSpeed) : nil,
-                    onPosition: positionChanged,
+                    onPosition: reportPosition(from: turn),
                     onTapBlank: { tappedBlank() },
                     onScroll: { lookup = nil },
                     onLookup: { show($0) },
@@ -224,13 +247,13 @@ struct ReaderView: View {
 
     /// A book read as web pages: the same reader around chapters WebKit lays out.
     @ViewBuilder private func webSurface(_ webBook: WebBook) -> some View {
-        if pageTurn.isPaged {
+        if turn.isPaged {
             WebPagedSurface(
                 book: webBook, chapterIndex: chapter, layout: layout, palette: palette, backdrop: backdrop,
-                backdropVersion: backdropVersion, turn: pageTurn, initialOffset: offset, jump: jump, learningForms: learningForms,
+                backdropVersion: backdropVersion, turn: turn, initialOffset: offset, jump: jump, learningForms: learningForms,
                 lookingUp: lookup != nil, interactive: !chromeVisible,
                 autoTurnInterval: autoRunning ? Double(34 - 3 * autoSpeed) : nil,
-                onPosition: positionChanged,
+                onPosition: reportPosition(from: turn),
                 onTapBlank: { tappedBlank() },
                 onTurn: { lookup = nil; hideChrome() },
                 onLookup: { show($0) },
@@ -250,7 +273,7 @@ struct ReaderView: View {
                     book: webBook, chapterIndex: chapter, layout: layout, palette: palette, initialOffset: offset, jump: jump,
                     marks: marks, learningForms: learningForms, lookingUp: lookup != nil, interactive: !chromeVisible,
                     autoScrollSpeed: autoRunning ? Double(8 + 8 * autoSpeed) : nil,
-                    onPosition: positionChanged,
+                    onPosition: reportPosition(from: turn),
                     onTapBlank: { tappedBlank() },
                     onScroll: { lookup = nil },
                     onLookup: { show($0) },
@@ -641,6 +664,20 @@ struct ReaderView: View {
             content = loaded
         } catch {
             loadError = "书籍文件丢失或已损坏。可以从书架移除后重新导入。"
+        }
+    }
+
+    /// The surface for `shown` reports where it is; its first report means its page is drawn, so a cover over the
+    /// change to it can go. A surface on its way out (still turning the old way) may report once more: that one doesn't.
+    private func reportPosition(from shown: PageTurn) -> (Int, Double) -> Void {
+        { value, fraction in
+            positionChanged(value, fraction)
+            guard let cover = surfaceCover, cover.turn == shown else { return }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(80)) // The page's first frame reaches the screen.
+                guard surfaceCover?.id == cover.id else { return }
+                withAnimation(.easeOut(duration: 0.2)) { surfaceCover = nil }
+            }
         }
     }
 
