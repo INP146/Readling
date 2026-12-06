@@ -56,6 +56,27 @@ struct DocumentTextTests {
         #expect(DocumentText.extract(tree).text == "One twoThreeabxyz")
     }
 
+    /// Blocks that meet with no white space get a line break between them in the page's copy; inline elements,
+    /// blocks already apart and preformatted text are left alone, and the stored tree stays as the book had it.
+    @Test func blocksThatMeetAreSeparatedInThePage() throws {
+        let source = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><h1>Chapter One</h1><p>Alice <i>was</i></p>\n<p>tired<br/>of</p><div><p>it</p></div><div><p>all</p></div><P>x</P><P>y</P><pre><b>a</b><p>b</p></pre><p>end</p></body></html>"
+        let directory = BookDirectory(url: URL.temporaryDirectory.appending(path: UUID().uuidString))
+        try FileManager.default.createDirectory(at: directory.resources, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory.url) }
+        try Data(source.utf8).write(to: directory.resource("0"))
+        let files = PackageFiles(directory: directory, package: BookPackage(kind: .epub, entries: [.init(path: "c.xhtml", file: "0", isDocument: false)]))
+        let page = try #require(try files.page("c.xhtml"))
+        let text = DocumentText.extract(page.root).text
+        #expect(text == "Chapter One\nAlice was\ntired\nof\nit\nall\nxy\nab\nend")
+        // The page is served as this tree written out, which WebKit reads back as the same text.
+        #expect(DocumentText.extract(try XMLTree.parse(XMLTree.serialize(page))).text == text)
+        // The book's own file, which export writes back, is unchanged.
+        #expect(try files.data("c.xhtml", 1_000_000) == Data(source.utf8))
+        let chapter = ReaderChapter(id: "c.xhtml", title: "C", text: text)
+        #expect(BookSearch.search("one alice", in: [chapter]).hits.count == 1)
+        #expect(BookSearch.search("onealice", in: [chapter]).hits.isEmpty)
+    }
+
     /// However deep tag soup nests, the tree stays one WebKit's XML parser accepts, with all of the text.
     @Test(arguments: [200, 5_000, 200_000])
     func deepTagSoupKeepsItsTextWithinTheDepthLimit(_ depth: Int) throws {

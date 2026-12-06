@@ -22,10 +22,11 @@ struct BookPackageTests {
         #expect(result.book.title == "Rich Book")
         #expect(result.book.chapters.map(\.title) == ["Chapter One", "Notes"])
 
-        // The page is the document itself; its text is the document's text nodes, run together (`DocumentText`).
+        // The page is the document itself; its text is the document's text nodes, run together (`DocumentText`),
+        // with a line break where blocks meet with nothing between them.
         #expect(result.content.format == .web)
         let chapter = result.content.chapters[0]
-        #expect(chapter.text == "The StartSee note1 and the site.A captionOneTwoQuoted words")
+        #expect(chapter.text == "The Start\nSee note1 and the site.\nA caption\nOne\nTwo\nQuoted words")
         #expect(chapter.source == "OPS/text/one.xhtml")
         #expect(chapter.anchors["top"] == 0)
         #expect(chapter.styles.isEmpty)

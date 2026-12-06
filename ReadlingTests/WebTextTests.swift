@@ -49,12 +49,13 @@ struct WebTextTests {
     }
 
     /// Words are found as the page lays them out: across inline elements, never from one block or cell into the
-    /// next, though the chapter's text has nothing between the two. Accented letters are letters.
+    /// next. Blocks that meet with nothing between them get a line break in the page, so the text has one there
+    /// too. Accented letters are letters.
     @Test func wordsEndWhereBlocksDo() async throws {
         let (chapter, text) = try await open(body: "<h1>Chapter One</h1><p>Alice was a <b>W</b>ord in a café.<br/>Next</p>"
                                                 + "<table><tr><td>One</td><td>two</td></tr></table><Style>Shown</Style><p>end</p>")
         defer { chapter.close() }
-        #expect(text == "Chapter OneAlice was a Word in a café.NextOnetwoShownend")
+        #expect(text == "Chapter One\nAlice was a Word in a café.\nNext\nOne\ntwo\nShown\nend")
         #expect(await chapter.documentText() == text)
         let words = try #require(await chapter.pageWords())
         #expect(words.map { (text as NSString).substring(with: $0) }

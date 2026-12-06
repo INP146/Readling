@@ -287,7 +287,7 @@ struct BookImporterTests {
         #expect(result.content.chapters.map(\.id) == ["OPS/two.xhtml", "OPS/one.xhtml"])
         #expect(result.book.chapters.map(\.title) == ["Second from navigation", "First from navigation"])
         let chapter = try #require(result.content.chapters.first)
-        #expect(chapter.text.hasPrefix("Second headingSecond & readable italic words."))
+        #expect(chapter.text.hasPrefix("Second heading\nSecond & readable italic words."))
         for unsafe in ["alert(", "hidden styling", "Fallback title", "https://"] {
             #expect(!chapter.text.contains(unsafe))
         }
@@ -304,7 +304,8 @@ struct BookImporterTests {
         #expect(result.content.chapters.first?.text.contains("Second & readable") == true)
     }
 
-    /// The page shows tables and lists as laid out by WebKit; the text only counts places, cell after cell.
+    /// The page shows tables and lists as laid out by WebKit; the text only counts places, cell after cell, with a
+    /// line break between cells that meet with nothing between them.
     @Test func tablesAndDefinitionListsKeepTheirText() throws {
         let folder = try scratchDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -314,7 +315,7 @@ struct BookImporterTests {
         let source = folder.appendingPathComponent("tables.epub")
         try storedZIP(replacingSecondChapter(with: chapter)).write(to: source)
         let result = try #require(BookImporter.load(url: source).content.chapters.first)
-        #expect(result.text == "HelloworldOnetwoTermDefinitionNextMeaning")
+        #expect(result.text == "Hello\nworld\nOne\ntwo\nTerm\nDefinition\nNext\nMeaning")
     }
 
     @Test func completeOfflineXHTMLEntitiesDoNotExpandCDATAOrEscapesTwice() throws {
@@ -326,13 +327,13 @@ struct BookImporterTests {
         let source = folder.appendingPathComponent("entities.epub")
         try storedZIP(replacingSecondChapter(with: chapter)).write(to: source)
         let result = try #require(BookImporter.load(url: source).content.chapters.first)
-        #expect(result.text == "café ® • Α € → ∑ ♠ '<tag> \"yes\" & '&eacute;Literal &eacute;é é")
+        #expect(result.text == "café ® • Α € → ∑ ♠ '\n<tag> \"yes\" & '\n&eacute;\nLiteral &eacute;\né é")
         // Tag soup a strict parser rejects still imports through the lenient path.
         let soup = "<html><body><p>Unclosed &notAStandardEntity; <i>tag<p>Next &nbsp;para<br>line</body>"
         let lenient = folder.appendingPathComponent("soup.epub")
         try storedZIP(replacingSecondChapter(with: soup)).write(to: lenient)
         let soupChapter = try #require(BookImporter.load(url: lenient).content.chapters.first)
-        #expect(soupChapter.text == "Unclosed &notAStandardEntity; tagNext \u{00A0}paraline")
+        #expect(soupChapter.text == "Unclosed &notAStandardEntity; tag\nNext \u{00A0}para\nline")
     }
 
     @Test func fontObfuscationIsNotDRMButEncryptedTextIs() throws {

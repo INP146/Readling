@@ -189,8 +189,15 @@ struct PackageFiles {
 
     /// A chapter document as the reader shows it: the stored tree; for one stored as bytes, those bytes parsed as XML,
     /// or leniently when they aren't. The web view gets this tree written out, so it is also what chapter text is
-    /// counted in. Nil when the bytes aren't text at all.
+    /// counted in. Blocks that meet with no white space get a line break between them (`DocumentText.separateBlocks`).
+    /// Nil when the bytes aren't text at all.
     func page(_ path: String) throws -> XMLDocumentFile? {
+        guard let page = try storedPage(path) else { return nil }
+        DocumentText.separateBlocks(in: page.root)
+        return page
+    }
+
+    private func storedPage(_ path: String) throws -> XMLDocumentFile? {
         if let entry = entries[path], entry.isDocument { return try storedTree(entry) }
         let bytes = try data(path, BookImporter.maximumDocumentBytes)
         if let document = try? XMLTree.parse(bytes) { return XMLDocumentFile(doctype: document.doctype, root: document) }
