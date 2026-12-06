@@ -271,7 +271,7 @@ struct ReaderView: View {
                 BackdropRepresentable(backdrop: backdrop, palette: palette, version: backdropVersion)
                 WebScrollSurface(
                     book: webBook, chapterIndex: chapter, layout: layout, palette: palette, initialOffset: offset, jump: jump,
-                    marks: marks, learningForms: learningForms, lookingUp: lookup != nil, interactive: !chromeVisible,
+                    learningForms: learningForms, lookingUp: lookup != nil, interactive: !chromeVisible,
                     autoScrollSpeed: autoRunning ? Double(8 + 8 * autoSpeed) : nil,
                     onPosition: reportPosition(from: turn),
                     onTapBlank: { tappedBlank() },

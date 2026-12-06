@@ -224,6 +224,7 @@ final class LibraryStore {
             throw error
         }
         contentCache = (imported.book.id, imported.content)
+        if imported.content.format == .web { WebViewPool.shared.prewarm() }
         return imported.book.id
     }
 

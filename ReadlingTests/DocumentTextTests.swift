@@ -45,4 +45,47 @@ struct DocumentTextTests {
         #expect(DocumentText.extract(reparsed).text == DocumentText.extract(tree).text)
         #expect(DocumentText.extract(tree).text == "One & twoThreefour five x")
     }
+
+    /// The tree is the one a browser builds from the same tag soup: what HTML ends without a closing tag is ended.
+    @Test func tagSoupNestsAsTheHTMLStandardSays() throws {
+        let tree = try LenientHTML.tree("<body><p>One <i>two<p>Three<ul><li>a<li>b</ul><table><tr><td>x<td>y<tr><td>z</table>")
+        let body = DocumentText.root(of: tree)
+        #expect(body.children.map(\.name) == ["p", "p", "ul", "table"])
+        #expect(body.descendants("ul").first?.children.map(\.name) == ["li", "li"])
+        #expect(body.descendants("tr").map { $0.children.map(\.name) } == [["td", "td"], ["td"]])
+        #expect(DocumentText.extract(tree).text == "One twoThreeabxyz")
+    }
+
+    /// However deep tag soup nests, the tree stays one WebKit's XML parser accepts, with all of the text.
+    @Test(arguments: [200, 5_000, 200_000])
+    func deepTagSoupKeepsItsTextWithinTheDepthLimit(_ depth: Int) throws {
+        let html = "<body>before" + String(repeating: "<div>", count: depth) + "deep" + String(repeating: "</div>", count: depth) + "<p>after</p>"
+        let tree = try LenientHTML.tree(html)
+        func height(_ node: XMLTree.Node) -> Int { 1 + (node.children.map(height).max() ?? 0) }
+        #expect(height(tree) <= LenientHTML.maximumDepth + 1)
+        let reparsed = try XMLTree.parse(XMLTree.serialize(XMLDocumentFile(doctype: nil, root: tree)))
+        #expect(DocumentText.extract(reparsed).text == "beforedeepafter")
+        // What follows the deep part is where it belongs, not inside it.
+        #expect(DocumentText.root(of: tree).children.last?.name == "p")
+    }
+
+    /// Inline SVG in tag soup gets back the namespace and the mixed-case names XML needs to draw it.
+    @Test func tagSoupKeepsInlineSVGDrawable() throws {
+        let tree = try LenientHTML.tree("<body><svg viewbox='0 0 1 1' preserveAspectRatio=none><lineargradient id=g></lineargradient>"
+                                        + "<foreignobject><p>t</p></foreignobject><image xlink:href='a.png'/></svg><p>x")
+        let svg = try #require(tree.descendants("svg").first)
+        #expect(svg.attributes["xmlns"] == "http://www.w3.org/2000/svg")
+        #expect(svg.attributes["viewBox"] == "0 0 1 1")
+        #expect(svg.attributes["preserveAspectRatio"] == "none")
+        #expect(svg.children.map(\.name) == ["linearGradient", "foreignObject", "image"])
+        #expect(svg.descendants("p").first?.attributes["xmlns"] == "http://www.w3.org/1999/xhtml")
+        #expect(svg.descendants("image").first?.attributes["xlink:href"] == "a.png")
+        _ = try XMLTree.parse(XMLTree.serialize(XMLDocumentFile(doctype: nil, root: tree)))
+    }
+
+    /// XML names are case-sensitive: `<Style>` is not a style sheet, and the page shows its text.
+    @Test func onlyElementsNamedExactlyAreSkipped() throws {
+        let page = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><Style>shown</Style><style>hidden</style><p>x</p></body></html>"
+        #expect(DocumentText.extract(try XMLTree.parse(Data(page.utf8))).text == "shownx")
+    }
 }

@@ -94,10 +94,14 @@ final class BookSchemeHandler: NSObject, WKURLSchemeHandler {
         while documentOrder.count > 6 { documents[documentOrder.removeFirst()] = nil }
     }
 
+    /// A chapter document is only ever served as its tree written out, the text its offsets were counted in. One
+    /// that can't be read into a tree fails to load: its bytes are not passed off as XHTML.
     nonisolated private static func load(_ path: String, from files: PackageFiles) -> (Data, String)? {
         let ext = (path as NSString).pathExtension.lowercased()
-        let isPage = files.entry(path)?.isDocument == true || ["xhtml", "html", "htm", "xht"].contains(ext)
-        if isPage, let page = try? files.page(path) { return (XMLTree.serialize(page), "application/xhtml+xml") }
+        if files.entry(path)?.isDocument == true || ["xhtml", "html", "htm", "xht"].contains(ext) {
+            guard let page = try? files.page(path) else { return nil }
+            return (XMLTree.serialize(page), "application/xhtml+xml")
+        }
         guard let data = try? files.data(path, 64 * 1_024 * 1_024) else { return nil }
         let type = UTType(filenameExtension: ext)?.preferredMIMEType ?? (ext == "css" ? "text/css" : "application/octet-stream")
         return (data, type)
@@ -260,7 +264,13 @@ final class WebChapter {
     private var style: WebChapterStyle?
     private var styleSerial = 0
     private var selectable = true
-    private var waiting: [() -> Void] = []
+    /// Told whether the chapter was laid out (true) or closed before it was (false).
+    private var waiting: [(Bool) -> Void] = []
+    /// Forms of the words still being learned. They are underlined as the chapter is laid out; after a change,
+    /// `markLearning` underlines them anew.
+    var learningForms: Set<String> = []
+    /// The chapter's words as the page shows them (`readling.js`, `words`), once asked for.
+    private var words: [NSRange]?
     var onEvent: ((WebChapter, WebChapterEvent) -> Void)?
     /// Called each time the chapter has been laid out: when it loads, and when its style changes.
     var onLaidOut: ((WebChapter) -> Void)?
@@ -278,7 +288,10 @@ final class WebChapter {
     func close() {
         guard !closed else { return }
         closed = true
-        waiting = []
+        // Whoever waits for the layout is told it won't come: an awaited continuation must be resumed.
+        let waiting = self.waiting
+        self.waiting = []
+        waiting.forEach { $0(false) }
         onEvent = nil
         onLaidOut = nil
         pool.unregister(self)
@@ -307,9 +320,16 @@ final class WebChapter {
         return await pool.call(webView, body, arguments)
     }
 
-    /// Calls back once laid out at the current style.
+    /// Calls back once laid out at the current style; never, if the chapter is closed first.
     func whenLaidOut(_ action: @escaping () -> Void) {
-        if pageCount != nil { action() } else { waiting.append(action) }
+        if pageCount != nil { action() } else if !closed { waiting.append { if $0 { action() } } }
+    }
+
+    /// Returns once laid out at the current style (true), or once closed (false).
+    func laidOut() async -> Bool {
+        if pageCount != nil { return true }
+        if closed { return false }
+        return await withCheckedContinuation { continuation in waiting.append { continuation.resume(returning: $0) } }
     }
 
     /// Lays the chapter out anew; pages and positions change.
@@ -327,10 +347,15 @@ final class WebChapter {
         Task {
             let count = await call("return await readling.configure(settings)", ["settings": style.settings]) as? Int ?? 1
             guard serial == self.styleSerial, !self.closed else { return }
+            // Underlined before anyone is told: pictures of the pages are taken from here on.
+            if !self.learningForms.isEmpty {
+                await self.markLearning(laidOut: true)
+                guard serial == self.styleSerial, !self.closed else { return }
+            }
             self.pageCount = max(1, count)
             let waiting = self.waiting
             self.waiting = []
-            waiting.forEach { $0() }
+            waiting.forEach { $0(true) }
             self.onLaidOut?(self)
         }
     }
@@ -363,12 +388,37 @@ final class WebChapter {
         _ = await call("readling.scrollToEnd()")
     }
 
-    func mark(_ name: String, _ ranges: [NSRange]) {
-        Task { _ = await call("readling.mark(name, spans)", ["name": name, "spans": ranges.map { [$0.location, $0.length] }]) }
+    /// Underlines the words being learned (`learningForms`) and returns once the page has them. The words are the
+    /// page's own, found as it lays them out: the chapter's text alone doesn't tell where one block's last word
+    /// ends and the next block's first begins (docs/epub-webview-design.md, section 2).
+    func markLearning() async {
+        await markLearning(laidOut: pageCount != nil)
     }
 
-    func flash(_ range: NSRange) {
-        Task { _ = await call("readling.flash(offset, length)", ["offset": range.location, "length": range.length]) }
+    private func markLearning(laidOut: Bool) async {
+        guard laidOut, !closed else { return } // Not laid out yet: marked when it is.
+        let forms = learningForms
+        var ranges: [NSRange] = []
+        if !forms.isEmpty {
+            if words == nil { words = await pageWords() }
+            guard forms == learningForms else { return } // Changed meanwhile; the later call marks.
+            ranges = ReaderTextTools.markedRanges(in: book.chapters[number].text, words: words ?? [], forms: forms)
+        }
+        _ = await call("readling.mark(name, spans)", ["name": "readling-learning", "spans": ranges.map { [$0.location, $0.length] }])
+    }
+
+    /// The chapter's words as the page shows them; nil when the page couldn't say.
+    func pageWords() async -> [NSRange]? {
+        guard let found = await call("return readling.words()") as? [String: Any],
+              let offsets = found["offsets"] as? [NSNumber], let lengths = found["lengths"] as? [NSNumber],
+              offsets.count == lengths.count else { return nil }
+        let length = (book.chapters[number].text as NSString).length
+        return zip(offsets, lengths).map { NSRange(location: $0.intValue, length: $1.intValue) }.filter { NSMaxRange($0) <= length }
+    }
+
+    /// Flashes the word the page shows at an offset, as after a jump to it.
+    func flashWord(at offset: Int) {
+        Task { _ = await call("readling.flash(offset, 0)", ["offset": offset]) }
     }
 
     /// Whether words can be selected; changing it doesn't lay the page out again.

@@ -14,7 +14,7 @@
 
 能读就读：
 
-- 严格 XML 解析失败的章节，改用宽松解析（`LenientHTML.tree`）建成树，显示时写成合法的 XHTML。
+- 严格 XML 解析失败的章节，改用宽松解析（`LenientHTML.tree`，由 SwiftSoup 按 HTML 标准建树）建成树，显示时写成合法的 XHTML。
 - 缺失或不是 XHTML 的 spine 项直接跳过，不会因此拒绝整本书。
 - 目录（nav/NCX）损坏只影响章节标题。
 

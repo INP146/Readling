@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		C10000000000000000000001 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = C10000000000000000000002 /* ZIPFoundation */; };
 		C10000000000000000000011 /* SwiftMath in Frameworks */ = {isa = PBXBuildFile; productRef = C10000000000000000000012 /* SwiftMath */; };
+		C10000000000000000000021 /* SwiftSoup in Frameworks */ = {isa = PBXBuildFile; productRef = C10000000000000000000022 /* SwiftSoup */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -59,6 +60,7 @@
 			files = (
 				C10000000000000000000001 /* ZIPFoundation in Frameworks */,
 				C10000000000000000000011 /* SwiftMath in Frameworks */,
+				C10000000000000000000021 /* SwiftSoup in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -107,6 +109,7 @@
 			packageProductDependencies = (
 				C10000000000000000000002 /* ZIPFoundation */,
 				C10000000000000000000012 /* SwiftMath */,
+				C10000000000000000000022 /* SwiftSoup */,
 			);
 			productName = Readling;
 			productReference = E1D1C645818EB0816572F68E /* Readling.app */;
@@ -184,6 +187,7 @@
 			packageReferences = (
 				C10000000000000000000004 /* XCRemoteSwiftPackageReference "ZIPFoundation" */,
 				C10000000000000000000014 /* XCRemoteSwiftPackageReference "SwiftMath" */,
+				C10000000000000000000024 /* XCRemoteSwiftPackageReference "SwiftSoup" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A0906AD77C76E090572F0E63 /* Products */;
@@ -530,6 +534,14 @@
 				revision = 6b06a9f9c02e319b340934a1be9d1b2b7826656c;
 			};
 		};
+		C10000000000000000000024 /* XCRemoteSwiftPackageReference "SwiftSoup" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/scinfu/SwiftSoup.git";
+			requirement = {
+				kind = exactVersion;
+				version = 2.14.5;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -542,6 +554,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = C10000000000000000000014 /* XCRemoteSwiftPackageReference "SwiftMath" */;
 			productName = SwiftMath;
+		};
+		C10000000000000000000022 /* SwiftSoup */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C10000000000000000000024 /* XCRemoteSwiftPackageReference "SwiftSoup" */;
+			productName = SwiftSoup;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

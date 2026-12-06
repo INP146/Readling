@@ -15,9 +15,7 @@ struct WebScrollSurface: UIViewControllerRepresentable {
     var palette: ReaderPalette
     var initialOffset: Int
     var jump: JumpRequest?
-    /// Offsets of words still being learned in the chapter being read, underlined.
-    var marks: [NSRange]
-    /// Forms of those words, for marking them in the neighbouring chapters as they will be marked once open.
+    /// Forms of the words still being learned; each chapter's page underlines them where it shows them.
     var learningForms: Set<String>
     var lookingUp: Bool
     var interactive: Bool
@@ -163,6 +161,7 @@ final class WebScrollController: UIViewController {
         scroll.decelerationRate = .normal
         scroll.panGestureRecognizer.addTarget(self, action: #selector(panned(_:)))
         web.webView.alpha = 0 // Until it is laid out and scrolled to its place.
+        web.learningForms = config.learningForms
         web.webView.tintColor = config.palette.accent
         web.onEvent = { [weak self] web, event in self?.handle(event, from: web) }
         web.onLaidOut = { [weak self] web in self?.laidOut(web) }
@@ -202,7 +201,6 @@ final class WebScrollController: UIViewController {
             if number == self.chapter {
                 await web.scroll(to: self.anchor, inset: self.topInset)
                 guard self.lives[number] === web, number == self.chapter else { return }
-                web.mark("readling-learning", self.config.marks)
                 if !self.opened {
                     self.opened = true
                     UIView.animate(withDuration: 0.15) { web.webView.alpha = 1 }
@@ -214,7 +212,6 @@ final class WebScrollController: UIViewController {
             } else {
                 if number < self.chapter { await web.scrollToEnd() } else { await web.scroll(to: 0, inset: self.topInset) }
                 guard self.lives[number] === web, number != self.chapter else { return }
-                web.mark("readling-learning", self.marks(for: number))
                 self.placed.insert(number)
                 web.webView.alpha = 1
             }
@@ -232,12 +229,6 @@ final class WebScrollController: UIViewController {
         for number in [chapter + 1, chapter - 1] where lives[number] == nil && config.book.chapters.indices.contains(number) {
             load(number)
         }
-    }
-
-    private func marks(for number: Int) -> [NSRange] {
-        guard !config.learningForms.isEmpty, config.book.chapters.indices.contains(number) else { return [] }
-        let text = config.book.chapters[number].text
-        return ReaderTextTools.markedRanges(in: text, words: ReadingSurface.englishWordRanges(in: text), forms: config.learningForms)
     }
 
     /// The neighbour the stage came to rest on is the chapter being read from here on. Nothing is loaded for it: its
@@ -303,11 +294,12 @@ final class WebScrollController: UIViewController {
                 pendingJump = nil
                 open(value.chapterIndex, at: value.initialOffset)
             }
-        } else if old.marks != value.marks, opened {
-            web?.mark("readling-learning", value.marks)
         }
         if old.learningForms != value.learningForms {
-            for number in placed { lives[number]?.mark("readling-learning", marks(for: number)) }
+            for web in lives.values {
+                web.learningForms = value.learningForms
+                Task { await web.markLearning() }
+            }
         }
         if let jump = value.jump, jump.id != lastJumpID {
             lastJumpID = jump.id
@@ -337,10 +329,7 @@ final class WebScrollController: UIViewController {
         anchor = jump.offset
         Task { @MainActor in
             await web.scroll(to: jump.offset, inset: topInset)
-            if jump.highlight, config.book.chapters.indices.contains(web.number) {
-                let words = ReadingSurface.englishWordRanges(in: config.book.chapters[web.number].text)
-                web.flash(words.first { NSLocationInRange(jump.offset, $0) } ?? NSRange(location: jump.offset, length: 1))
-            }
+            if jump.highlight { web.flashWord(at: jump.offset) }
             reportSoon()
         }
     }
