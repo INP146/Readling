@@ -32,7 +32,7 @@ extension ReadingSurface {
         /// Where the pan's translation stood when the text reached the end being pulled past, and which end.
         private var pull: (translation: CGFloat, forward: Bool)?
         private var settling = false
-        private var spring: Spring?
+        private var spring: StageSpring?
         private var springLink: CADisplayLink?
         /// Which neighbour letting go now would turn to: true for the next chapter, false for the previous one.
         private var armed: Bool?
@@ -288,7 +288,7 @@ extension ReadingSurface {
             settling = true
             stage.isUserInteractionEnabled = false // A touch mid-spring would land on where things are headed.
             // The velocity is in points per millisecond, and positive toward the next chapter like the shift.
-            spring = Spring(from: stage.shift, to: target, velocity: velocity * 1000, turning: turning)
+            spring = StageSpring(from: stage.shift, to: target, velocity: velocity * 1000, turning: turning)
             if springLink == nil {
                 let link = CADisplayLink(target: self, selector: #selector(springTick(_:)))
                 link.add(to: .main, forMode: .common)
@@ -314,37 +314,6 @@ extension ReadingSurface {
             springLink?.invalidate()
             springLink = nil
             spring = nil
-        }
-
-        /// A critically damped spring: comes to rest without overshooting, starting at the finger's speed.
-        private struct Spring {
-            let from: CGFloat
-            let to: CGFloat
-            let velocity: CGFloat
-            let turning: Bool?
-            var start: CFTimeInterval?
-            /// Stiffness; at this the stage settles in about 0.4 s.
-            private let omega: CGFloat = 13
-
-            init(from: CGFloat, to: CGFloat, velocity: CGFloat, turning: Bool?) {
-                self.from = from
-                self.to = to
-                self.velocity = velocity
-                self.turning = turning
-            }
-
-            func position(at time: CFTimeInterval) -> (CGFloat, done: Bool) {
-                let t = CGFloat(max(0, time))
-                let c1 = from - to
-                let c2 = velocity + omega * c1
-                let decay = exp(-omega * t)
-                let offset = (c1 + c2 * t) * decay
-                let speed = (c2 - omega * (c1 + c2 * t)) * decay
-                // Never past the end it is headed for, so the leaving chapter doesn't peek back.
-                let clamped = from < to ? min(to, to + offset) : max(to, to + offset)
-                let done = (abs(offset) < 0.5 && abs(speed) < 20) || t > 1.5
-                return (done ? to : clamped, done)
-            }
         }
 
         /// Builds the neighbours the stage is missing, a moment after this chapter shows.
@@ -558,5 +527,37 @@ extension ReadingSurface {
             UIAccessibility.post(notification: .announcement, argument: value.text)
             return true
         }
+    }
+}
+
+/// The spring a reading stage settles on a chapter with (text and web chapters alike): critically damped, so it comes
+/// to rest without overshooting, starting at the finger's speed.
+struct StageSpring {
+    let from: CGFloat
+    let to: CGFloat
+    let velocity: CGFloat
+    let turning: Bool?
+    var start: CFTimeInterval?
+    /// Stiffness; at this the stage settles in about 0.4 s.
+    private let omega: CGFloat = 13
+
+    init(from: CGFloat, to: CGFloat, velocity: CGFloat, turning: Bool?) {
+        self.from = from
+        self.to = to
+        self.velocity = velocity
+        self.turning = turning
+    }
+
+    func position(at time: CFTimeInterval) -> (CGFloat, done: Bool) {
+        let t = CGFloat(max(0, time))
+        let c1 = from - to
+        let c2 = velocity + omega * c1
+        let decay = exp(-omega * t)
+        let offset = (c1 + c2 * t) * decay
+        let speed = (c2 - omega * (c1 + c2 * t)) * decay
+        // Never past the end it is headed for, so the leaving chapter doesn't peek back.
+        let clamped = from < to ? min(to, to + offset) : max(to, to + offset)
+        let done = (abs(offset) < 0.5 && abs(speed) < 20) || t > 1.5
+        return (done ? to : clamped, done)
     }
 }
