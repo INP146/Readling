@@ -285,7 +285,7 @@
   function flash(offset, length) {
     clearTimeout(flashTimer);
     mark('readling-flash', [[offset, length]]);
-    flashTimer = setTimeout(() => mark('readling-flash', []), 1400);
+    flashTimer = setTimeout(() => mark('readling-flash', []), 1600);
   }
 
   // MARK: Touch
@@ -296,6 +296,11 @@
     const link = event.target.closest && event.target.closest('a[href]');
     if (link) {
       event.preventDefault();
+      // With something selected, a tap anywhere only lets go of it.
+      if (!document.getSelection().isCollapsed) {
+        post({ type: 'tap', x: event.clientX, y: event.clientY, selected: true });
+        return;
+      }
       post({ type: 'link', href: new URL(link.getAttribute('href'), document.baseURI).href });
       return;
     }

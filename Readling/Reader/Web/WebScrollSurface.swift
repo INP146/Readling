@@ -543,6 +543,11 @@ final class WebScrollController: UIViewController, UIGestureRecognizerDelegate {
         case .deselect:
             selection.gone()
         case .link(let url):
+            // Under the card or the toolbars a link is a tap like any other: it closes them.
+            guard !config.lookingUp, config.interactive else {
+                handle(.tap(.zero, selected: false), from: web)
+                return
+            }
             if let path = BookSchemeHandler.path(of: url) {
                 config.onTapLink(path + (url.fragment.map { "#" + $0 } ?? ""))
             } else {
