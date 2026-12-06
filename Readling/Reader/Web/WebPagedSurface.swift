@@ -80,6 +80,7 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
     private var lastJumpID: UUID?
     private var lastReported: WebPageKey?
     private let blankTap = DeferredTap()
+    private let selection = WebSelectionLookup()
     private var autoTurn: (interval: Double, task: Task<Void, Never>)?
     private var showSerial = 0
 
@@ -119,6 +120,18 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
         press.cancelsTouchesInView = false
         press.delegate = self
         view.addGestureRecognizer(press)
+        selection.look = { [weak self] value in
+            guard let self else { return }
+            // A page turned away meanwhile keeps no selection behind.
+            guard self.livePage != nil, self.livePage === self.currentPage, !self.pagerBusy(tapping: true) else {
+                self.selection.dismiss()
+                return
+            }
+            self.config.onLookup(value)
+        }
+        selection.clear = { [weak self] in self?.config.onDeselect() }
+        selection.unselect = { [weak self] in self?.livePage.flatMap { self?.lives[$0.chapter] }?.clearSelection() }
+        view.addGestureRecognizer(selection.fingers)
         // Day and night resolve the palette differently; the pages' colours are written into their style.
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in self.renderIfNeeded() }
     }
@@ -137,7 +150,7 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
     func update(_ value: WebPagedSurface) {
         let old = config
         config = value
-        if old.lookingUp && !value.lookingUp { livePage.flatMap { lives[$0.chapter] }?.clearSelection() }
+        if old.lookingUp && !value.lookingUp { selection.cardClosed() }
         if old.backdrop != value.backdrop || old.backdropVersion != value.backdropVersion {
             for page in pages { page.backdrop.backdrop = value.backdrop; page.backdrop.refresh() }
         }
@@ -226,6 +239,7 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
         detachLive()
         for web in lives.values {
             web.webView.frame = liveFrame
+            web.webView.tintColor = config.palette.accent
             web.apply(key.style)
         }
         for page in pages { page.restyle(palette: config.palette); page.picture = nil }
@@ -276,6 +290,7 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
         web.onEvent = { [weak self] web, event in self?.handle(event, from: web) }
         web.onLaidOut = { [weak self] web in self?.laidOut(web) }
         web.setSelectable(config.interactive)
+        web.webView.tintColor = config.palette.accent
         web.apply(style)
         stage.addSubview(web.webView)
         lives[number] = web
@@ -483,11 +498,13 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
     }
 
     override func willTurn() {
+        selection.dismiss()
         detachLive()
         config.onTurn()
     }
 
     override func reachedBoundary(forward: Bool) {
+        selection.dismiss()
         config.onBoundary(forward)
     }
 
@@ -635,15 +652,13 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
             tapped(at: web.webView.convert(point, to: view), selected: selected, in: web)
         case .doubleTap:
             blankTap.touchBegan()
-        case .select(let text, let sentence, let offset, let length, let rect):
+        case .select:
             // The finger that selected may still rest on the page; that is not a turn.
             guard let page = livePage, page.chapter == web.number, !pagerBusy(tapping: true) else { web.clearSelection(); return }
             blankTap.cancel()
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            config.onLookup(ReadingSelection(text: trimmed, sentence: sentence.isEmpty ? trimmed : sentence, offset: offset,
-                                             length: length, anchor: web.webView.convert(rect, to: nil)))
+            if let value = event.selection(in: web.webView) { selection.changed(value) }
         case .deselect:
-            if livePage?.chapter == web.number { config.onDeselect() }
+            if livePage?.chapter == web.number { selection.gone() }
         case .link(let url):
             if let path = BookSchemeHandler.path(of: url) {
                 config.onTapLink(path + (url.fragment.map { "#" + $0 } ?? ""))
@@ -658,6 +673,7 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
         let edge = x < 0.3 || x > 0.7
         if selected || config.lookingUp {
             // Like the toolbars, the card (or a selection on its way to one) masks the page: a tap only closes it.
+            selection.dismiss()
             web?.clearSelection()
             config.onDeselect()
             return
@@ -691,6 +707,7 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
 
     func stopAutoTurn() {
         blankTap.cancel()
+        selection.cancel()
         autoTurn?.task.cancel()
         autoTurn = nil
     }

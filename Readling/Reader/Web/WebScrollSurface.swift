@@ -41,6 +41,7 @@ final class WebScrollController: UIViewController, UIGestureRecognizerDelegate {
     private var pendingJump: JumpRequest?
     private var opened = false
     private let blankTap = DeferredTap()
+    private let selection = WebSelectionLookup()
     private var observation: NSKeyValueObservation?
     private var report: Task<Void, Never>?
     private var autoScroll: CADisplayLink?
@@ -65,6 +66,10 @@ final class WebScrollController: UIViewController, UIGestureRecognizerDelegate {
         tap.cancelsTouchesInView = false
         tap.delegate = self
         view.addGestureRecognizer(tap)
+        selection.look = { [weak self] value in self?.config.onLookup(value) }
+        selection.clear = { [weak self] in self?.config.onDeselect() }
+        selection.unselect = { [weak self] in self?.web?.clearSelection() }
+        view.addGestureRecognizer(selection.fingers)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in self.applyStyle() }
     }
 
@@ -105,6 +110,7 @@ final class WebScrollController: UIViewController, UIGestureRecognizerDelegate {
         web.webView.accessibilityIdentifier = "chapter \(config.chapterIndex + 1)"
         web.onEvent = { [weak self] web, event in self?.handle(event, from: web) }
         web.setSelectable(config.interactive)
+        web.webView.tintColor = config.palette.accent
         view.addSubview(web.webView)
         self.web = web
         applyStyle()
@@ -146,7 +152,7 @@ final class WebScrollController: UIViewController, UIGestureRecognizerDelegate {
     func update(_ value: WebScrollSurface) {
         let old = config
         config = value
-        if old.lookingUp && !value.lookingUp { web?.clearSelection() }
+        if old.lookingUp && !value.lookingUp { selection.cardClosed() }
         if old.interactive != value.interactive { web?.setSelectable(value.interactive) }
         if old.marks != value.marks, opened { web?.mark("readling-learning", value.marks) }
         if let jump = value.jump, jump.id != lastJumpID {
@@ -160,6 +166,7 @@ final class WebScrollController: UIViewController, UIGestureRecognizerDelegate {
 
     func close() {
         stopAutoScroll()
+        selection.cancel()
         observation = nil
         report?.cancel()
         web?.close()
@@ -206,6 +213,7 @@ final class WebScrollController: UIViewController, UIGestureRecognizerDelegate {
         guard let scroll = web?.webView.scrollView else { return }
         switch gesture.state {
         case .began:
+            selection.dismiss()
             config.onScroll()
             stopAutoScrollForTouch()
         case .ended:
@@ -228,6 +236,8 @@ final class WebScrollController: UIViewController, UIGestureRecognizerDelegate {
             break
         case .tap(_, let selected):
             if selected || config.lookingUp {
+                // Like the toolbars, the card (or a selection on its way to one) masks the page: a tap only closes it.
+                selection.dismiss()
                 web.clearSelection()
                 config.onDeselect()
             } else if !config.interactive {
@@ -237,13 +247,11 @@ final class WebScrollController: UIViewController, UIGestureRecognizerDelegate {
             }
         case .doubleTap:
             blankTap.touchBegan()
-        case .select(let text, let sentence, let offset, let length, let rect):
+        case .select:
             blankTap.cancel()
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            config.onLookup(ReadingSelection(text: trimmed, sentence: sentence.isEmpty ? trimmed : sentence, offset: offset,
-                                             length: length, anchor: web.webView.convert(rect, to: nil)))
+            if let value = event.selection(in: web.webView) { selection.changed(value) }
         case .deselect:
-            config.onDeselect()
+            selection.gone()
         case .link(let url):
             if let path = BookSchemeHandler.path(of: url) {
                 config.onTapLink(path + (url.fragment.map { "#" + $0 } ?? ""))

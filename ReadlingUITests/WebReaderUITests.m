@@ -11,7 +11,7 @@
 @end
 
 /// EPUBs are read in web views: every page-turn mode opens the book, turns pages across chapters (also in fast bursts)
-/// and looks words up; scrolling does the same by scrolling.
+/// and looks words up; scrolling does the same by scrolling, and looks up what a long press that slides on selects.
 @interface WebReaderUITests : XCTestCase
 @end
 
@@ -32,7 +32,8 @@
     NSString *repository = [[@__FILE__ stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
     NSString *alice = [repository stringByAppendingPathComponent:@"ReadlingTests/Fixtures/alice.epub"];
     _app = [[XCUIApplication alloc] init];
-    _app.launchArguments = @[@"-freshLibrary", @"-importBook", alice, @"-readerPageTurn", turn, @"-readerTipSeen", @"YES"];
+    _app.launchArguments = @[@"-freshLibrary", @"-importBook", alice, @"-readerPageTurn", turn, @"-readerTipSeen", @"YES",
+                             @"-translationEngine", @"stub", @"-translationAutomatic", @"YES"];
     [_app launch];
     _size = _app.windows.firstMatch.frame.size;
     XCUIElement *book = [_app.buttons matchingPredicate:[NSPredicate predicateWithFormat:@"label CONTAINS 'Alice'"]].firstMatch;
@@ -165,6 +166,90 @@
     BOOL shown = [card waitForExistenceWithTimeout:4];
     [self screenshot:@"scroll-lookup"];
     XCTAssertTrue(shown, @"no lookup card after a long press");
+}
+
+- (XCUICoordinate *)point:(CGFloat)x y:(CGFloat)y {
+    return [_app.windows.firstMatch coordinateWithNormalizedOffset:CGVectorMake(x, y)];
+}
+
+/// Opens Alice scrolling, at the start of a chapter chosen from the contents (0 is the first).
+- (void)openAliceScrollingAtChapter:(NSInteger)index {
+    [self openAliceWithTurn:@"scroll"];
+    XCUIElement *menu = _app.buttons[@"reader-menu"];
+    // A book opens with the toolbars put away; a tap on the text brings them up once the page is in.
+    for (int i = 0; i < 8 && !menu.exists; i++) {
+        [[self point:0.5 y:0.5] tap];
+        [menu waitForExistenceWithTimeout:1];
+    }
+    XCTAssertTrue(menu.exists);
+    [menu tap];
+    XCUIElement *chapters = _app.buttons[@"open-chapters"];
+    XCTAssertTrue([chapters waitForExistenceWithTimeout:3]);
+    [chapters tap];
+    XCUIElement *cell = [_app.collectionViews.cells elementBoundByIndex:index];
+    XCTAssertTrue([cell waitForExistenceWithTimeout:3]);
+    [cell tap];
+    [[self point:0.5 y:0.5] tap]; // Puts the toolbars away.
+    XCTAssertTrue([[self chapter:index + 1] waitForExistenceWithTimeout:10], @"chapter %ld never opened", (long)index + 1);
+    [NSThread sleepForTimeInterval:1.5]; // Its neighbours load behind it.
+}
+
+/// The web view of the chapter being read; its neighbours above and below have no name.
+- (XCUIElement *)chapter:(NSInteger)number {
+    return [_app.webViews matchingPredicate:[NSPredicate predicateWithFormat:@"identifier == %@",
+                                             [NSString stringWithFormat:@"chapter %ld", (long)number]]].firstMatch;
+}
+
+/// A run of words is no dictionary entry: the card shows the stub engine's translation of them, as one line of words
+/// however the book's source breaks its lines, and closes on a tap.
+- (void)testTranslatesSelectedSentence {
+    [self openAliceScrollingAtChapter:2];
+    [_app.windows.firstMatch swipeUp];
+    [NSThread sleepForTimeInterval:1.5];
+    // Holding on after the long press extends the selection word by word.
+    [[self point:0.15 y:0.35] pressForDuration:1.0 thenDragToCoordinate:[self point:0.85 y:0.45]];
+    XCUIElement *translation = [_app descendantsMatchingType:XCUIElementTypeAny][@"translation"];
+    XCTAssertTrue([translation waitForExistenceWithTimeout:3], @"selecting several lines showed no translation");
+    [self screenshot:@"scroll-translation"];
+    NSString *label = translation.label;
+    NSLog(@"[webreader] translation: %@", label);
+    XCTAssertTrue([label hasPrefix:@"译文："], @"unexpected translation %@", label);
+    XCTAssertEqual([label rangeOfString:@"\n"].location, NSNotFound, @"the selection kept a line break of the source: %@", label);
+    XCTAssertEqual([label rangeOfString:@"  "].location, NSNotFound, @"the selection kept the source's indentation: %@", label);
+    XCUIElement *card = [_app descendantsMatchingType:XCUIElementTypeAny][@"lookup-card"];
+    [[self point:0.5 y:0.15] tap];
+    NSPredicate *gone = [NSPredicate predicateWithFormat:@"exists == NO"];
+    [self waitForExpectations:@[[self expectationForPredicate:gone evaluatedWithObject:card handler:nil]] timeout:3];
+}
+
+/// A long press that slides on selects whole words and keeps them when the finger lifts mid-word (see
+/// `SelectionUITests`): wherever one selection is a prefix of another, the longer one goes on with a non-letter.
+- (void)testSlideKeepsWholeWords {
+    [self openAliceScrollingAtChapter:2];
+    [_app.windows.firstMatch swipeUp];
+    [NSThread sleepForTimeInterval:1.5];
+    XCUIElement *translation = [_app descendantsMatchingType:XCUIElementTypeAny][@"translation"];
+    XCUIElement *card = [_app descendantsMatchingType:XCUIElementTypeAny][@"lookup-card"];
+    NSPredicate *gone = [NSPredicate predicateWithFormat:@"exists == NO"];
+    NSMutableArray<NSString *> *selections = [NSMutableArray array];
+    for (NSNumber *end in @[@0.47, @0.53, @0.58, @0.63, @0.7]) {
+        [[self point:0.12 y:0.5] pressForDuration:1.0 thenDragToCoordinate:[self point:end.doubleValue y:0.5]
+                                     withVelocity:200 thenHoldForDuration:0.5];
+        XCTAssertTrue([translation waitForExistenceWithTimeout:3], @"a drag to %@ showed no translation", end);
+        [selections addObject:[[translation.label stringByReplacingOccurrencesOfString:@"译文：" withString:@""]
+                                  stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]];
+        [[self point:0.5 y:0.12] tap];
+        [self waitForExpectations:@[[self expectationForPredicate:gone evaluatedWithObject:card handler:nil]] timeout:3];
+    }
+    NSLog(@"[webreader] slid selections: %@", selections);
+    for (NSString *shorter in selections) {
+        for (NSString *longer in selections) {
+            if (longer.length <= shorter.length || ![longer hasPrefix:shorter]) continue;
+            unichar next = [longer characterAtIndex:shorter.length];
+            XCTAssertFalse([NSCharacterSet.letterCharacterSet characterIsMember:next],
+                           @"“%@” ends inside a word of “%@” (all: %@)", shorter, longer, selections);
+        }
+    }
 }
 
 @end

@@ -39,20 +39,37 @@
     return nodes.map((node) => node.data).join('');
   }
 
-  /// The text node holding `offset`, and the offset inside it.
-  function locate(offset) {
-    index();
-    if (!nodes.length) return null;
-    const target = Math.max(0, Math.min(offset, total));
+  /// The index of the text node holding `offset`.
+  function nodeAt(target) {
     let low = 0;
     let high = nodes.length - 1;
     while (low < high) {
       const mid = (low + high + 1) >> 1;
       if (starts[mid] <= target) low = mid; else high = mid - 1;
     }
+    return low;
+  }
+
+  /// The text node holding `offset`, and the offset inside it.
+  function locate(offset) {
+    index();
+    if (!nodes.length) return null;
+    const target = Math.max(0, Math.min(offset, total));
+    let low = nodeAt(target);
     // An offset at the very end of a node belongs to the next one, where the following text is.
     while (low + 1 < nodes.length && target - starts[low] >= nodes[low].data.length && starts[low + 1] === target) low++;
     return { node: nodes[low], offset: Math.min(target - starts[low], nodes[low].data.length) };
+  }
+
+  /// The document text from `start` up to `end`.
+  function slice(start, end) {
+    index();
+    if (!nodes.length || end <= start) return '';
+    let text = '';
+    for (let at = nodeAt(Math.max(0, start)); at < nodes.length && starts[at] < end; at++) {
+      text += nodes[at].data.slice(Math.max(0, start - starts[at]), Math.max(0, end - starts[at]));
+    }
+    return text;
   }
 
   /// The document-text offset of a DOM boundary point.
@@ -115,19 +132,28 @@
 
   // MARK: Words and sentences
 
-  /// The sentence around `offset` of a text node, from its block. Line breaks in the source are spaces once laid
-  /// out, but the segmenter would end sentences at them.
-  function sentenceAround(node, offset) {
+  /// The sentences the `length` characters from `offset` of a text node reach into, from its block. Line breaks in
+  /// the source are spaces once laid out, but the segmenter would end sentences at them.
+  function sentencesAround(node, offset, length) {
     let block = node.parentElement;
     while (block && block !== textRoot() && getComputedStyle(block).display.startsWith('inline')) block = block.parentElement;
     if (!block) return '';
     const before = document.createRange();
     before.setStart(block, 0);
     before.setEnd(node, offset);
-    const at = before.toString().length;
     const text = block.textContent.replace(/\s/g, ' ');
-    const hit = new Intl.Segmenter('en', { granularity: 'sentence' }).segment(text).containing(Math.min(at, text.length - 1));
-    return hit ? hit.segment.trim().replace(/\s+/g, ' ') : '';
+    const from = Math.min(before.toString().length, text.length - 1);
+    const to = Math.min(text.length, Math.max(from + length, from + 1));
+    let first = -1;
+    let last = -1;
+    for (const part of new Intl.Segmenter('en', { granularity: 'sentence' }).segment(text)) {
+      const end = part.index + part.segment.length;
+      if (end <= from) continue;
+      if (part.index >= to) break;
+      if (first < 0) first = part.index;
+      last = end;
+    }
+    return first < 0 ? '' : text.slice(first, last).trim().replace(/\s+/g, ' ');
   }
 
   function clientRect(range) {
@@ -156,15 +182,20 @@
     return null;
   }
 
-  function describe(range) {
-    const start = offsetOf(range.startContainer, range.startOffset);
-    const end = offsetOf(range.endContainer, range.endOffset);
-    const node = range.startContainer;
+  /// What the app looks up for a selected range: its place in the document text without the white space at its
+  /// ends, its words as laid out (`shown`, the selection's own text: the source's line breaks and indentation are
+  /// single spaces, cells and blocks are apart), and the sentences it is in.
+  function describe(range, shown) {
+    let start = offsetOf(range.startContainer, range.startOffset);
+    const raw = slice(start, offsetOf(range.endContainer, range.endOffset));
+    const body = raw.trim();
+    start += raw.length - raw.trimStart().length;
+    const point = body ? locate(start) : null;
     return {
-      text: range.toString(),
+      text: (shown && shown.trim() ? shown : body).replace(/\s+/g, ' ').trim(),
       offset: start,
-      length: Math.max(0, end - start),
-      sentence: node.nodeType === Node.TEXT_NODE ? sentenceAround(node, range.startOffset) : '',
+      length: body.length,
+      sentence: point ? sentencesAround(point.node, point.offset, body.length) : '',
       rect: clientRect(range),
     };
   }
@@ -279,7 +310,8 @@
     post({ type: 'tap', x: event.clientX, y: event.clientY, selected: !document.getSelection().isCollapsed });
   }, true);
 
-  // Selecting is looking up; a selection is reported once it has been still for a moment.
+  // Selecting is looking up. Every change of the selection is reported; the app looks it up once the finger that
+  // made it has lifted (it follows the fingers, which a page can't once a selection gesture has taken them).
   let selectionTimer = null;
   let reported = false;
   document.addEventListener('selectionchange', () => {
@@ -291,11 +323,11 @@
         reported = false;
         return;
       }
-      const range = selection.getRangeAt(0);
-      if (!range.toString().trim()) return;
+      const found = describe(selection.getRangeAt(0), selection.toString());
+      if (!found.text || !found.length) return;
       reported = true;
-      post(Object.assign({ type: 'select' }, describe(range)));
-    }, 280);
+      post(Object.assign({ type: 'select' }, found));
+    }, 10);
   });
 
   /// Selects the word at a point, as a long press there does; for a press that began before the page could take it.
