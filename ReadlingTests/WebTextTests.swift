@@ -79,6 +79,14 @@ struct WebTextTests {
         chapter.onLaidOut = { _ in layouts += 1 }
         chapter.webView.perform(kill)
         for _ in 0..<100 where reloads == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        if reloads == 0, await chapter.documentText() == text {
+            // The process is still there and the page still answers: the system refused to end it, as on some CI
+            // runners ("Client not entitled"). Nothing ended, so there is nothing to recover from here.
+            withKnownIssue("WebKit wasn't allowed to end its web content process") {
+                Issue.record("The web content process kept running")
+            }
+            return
+        }
         #expect(reloads == 1)
         #expect(chapter.pageCount == nil)
         #expect(await chapter.start(ofPage: 2) == nil)
