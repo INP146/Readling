@@ -5,6 +5,8 @@
 ## 已知缺口
 
 - **分页模式缺少 VoiceOver 自定义操作**：“选择上一个/下一个单词、查词、收藏、上一章/下一章”只在上下滚动模式里有（`Reader/Scroll/ReadingSurfaceCoordinator.swift`），分页模式没有。也还没有用 VoiceOver 实际朗读测试过。
+- **EPUB 正文没有用工具测过内存和发热**：只在真机上快速翻完一整本书，没有明显发热和卡顿。没有测过：长时间阅读时 App 与网页进程（`com.apple.WebKit.WebContent`）的内存是否随章节增长、图多的章节、后台被系统回收内存后回来。可用 Instruments 的 Activity Monitor 模板（`xcrun xctrace record --template 'Activity Monitor' --device <设备>`）录整机各进程，不需要挂调试器。
+- **网页进程被系统杀掉后不恢复**：没有处理 `webViewWebContentProcessDidTerminate`，内存紧张或长时间在后台后，正在显示的那一章会变成白页，要关掉书重开。应在回调里重新装入这一章并回到原位置。
 - **导出的 EPUB 没用 epubcheck 校验**：往返测试只证明本 App 能原样读回（见 `docs/import-export.md`）。
 
 ## 暂缓的改进
