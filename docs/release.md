@@ -43,8 +43,8 @@ RELEASE_AI_TIMEOUT_SECONDS=600
 
 **Actions**：
 
-- `validate-app.yml`：在 PR 和推送 `main` 时运行，也由发布流程调用。先在 `ubuntu-latest` 上运行 `app_release.py check`（含词典元数据检查）和 `Tools/tests` 全部脚本单元测试，再在 `macos-26` 上运行 `ReadlingTests` 单元测试并编译校验无签名 Release IPA。tag 发布时额外要求 tag 与 `project.pbxproj` 一致且发布说明已完成。
-- `publish-app.yml`：推送 `v*.*.*` tag 时运行。先完整通过 `validate-app.yml`，再在 `macos-26` 上构建 `Readling-<版本>.ipa` 与 `SHA256SUMS`，核对哈希后以 `docs/releases/v<版本>.md` 创建 GitHub Release。正式版设为仓库的 Latest Release（`--latest`）；`-rc*` 标记为预发布（`--prerelease --latest=false`）。已存在的 Release 不覆盖。
+- `validate-app.yml`：在 PR 和推送 `main` 时运行。先在 `ubuntu-latest` 上运行 `app_release.py check`（含词典元数据检查）和 `Tools/tests` 全部脚本单元测试，再在 `macos-26` 上运行 `ReadlingTests` 单元测试并编译校验无签名 Release IPA。
+- `publish-app.yml`：推送 `v*.*.*` tag 时运行。不再重跑测试：等待并确认被打 tag 的提交在推送 `main` 时的 `validate-app.yml` 已经成功（还在跑就等它，失败或 5 分钟内找不到这次运行就拒绝发布，所以 tag 必须打在已推送到 `main` 的提交上）；同时运行 `check <tag> --require-notes`，要求 tag 与 `project.pbxproj` 一致且发布说明已完成。两者通过后在 `macos-26` 上构建 `Readling-<版本>.ipa` 与 `SHA256SUMS`，核对哈希后以 `docs/releases/v<版本>.md` 创建 GitHub Release。正式版设为仓库的 Latest Release（`--latest`）；`-rc*` 标记为预发布（`--prerelease --latest=false`）。已存在的 Release 不覆盖。
 
 **发版前的手动检查**：UI 测试只覆盖跨页选词、点按关闭单词卡和快速翻页。下面这些交互没有自动化测试，改到相关代码的版本要在真机上走一遍：
 
@@ -67,6 +67,7 @@ python3 Tools/app_release.py check --require-notes
 git diff && git status --short
 git add -A && git commit -m "Release v0.1.0"
 git push origin main
+# 等 main 上的 Validate app 成功再打 tag（提前打也行，发布会等它，但它失败时这个 tag 就作废了）
 git tag -a v0.1.0 -m "Readling v0.1.0"
 git push origin v0.1.0
 # 收尾：冻结该版本的数据夹具，开启下一版的迁移步骤 next
@@ -78,7 +79,7 @@ git add -A && git commit -m "Open development after v0.1.0" && git push origin m
 
 **安装与升级**：Release 中的 `Readling-<版本>.ipa` 为未签名真机包，可导入 AltStore、SideStore、Feather、Sideloadly 等工具自签安装。升级时保持同一张签名证书和原 Bundle ID（`com.inp146.readling`）直接覆盖安装，即可保留全部书籍、阅读位置、生词、已下载词典包及钥匙串中的 API Key。
 
-**失败与重跑**：在 GitHub Actions 的 `Publish app` 页面查看失败步骤；若因偶发环境问题失败可直接 Re-run failed jobs（已创建的 Release 不会被覆盖）。若代码、版本号或发布说明有误，修复后用下一个版本号（如 `0.1.0-rc2` 或 `0.1.1`）重新 `prepare` 发布。
+**失败与重跑**：在 GitHub Actions 的 `Publish app` 页面查看失败步骤；若因偶发环境问题失败可直接 Re-run failed jobs（已创建的 Release 不会被覆盖）。`main` 上的 `Validate app` 偶发失败时，先重跑那次运行，成功后再重跑 `Publish app`。若代码、版本号或发布说明有误，修复后用下一个版本号（如 `0.1.0-rc2` 或 `0.1.1`）重新 `prepare` 发布。
 
 失败的 tag 已经合进 `main`，也算链上的一个版本（`check` 要求每个已合并的 `v*` tag 都在 `DataVersion.chain` 里，且有数据夹具），所以和成功的发布一样先收尾，再发下一个版本。v0.2.0 就是这样处理的：脚本测试失败，没有生成 Release，随后补发 v0.2.1。
 

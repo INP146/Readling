@@ -13,15 +13,64 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  validate:
-    name: Validate release
-    uses: ./.github/workflows/validate-app.yml
-    with:
-      release_tag: ${{ github.ref_name }}
+  # The tagged commit was tested when it was pushed to main (validate-app.yml): its unit tests and Release IPA build
+  # are not run again here, only waited for. A tag on a commit that never reached main, or whose validation failed,
+  # is not released.
+  validated:
+    name: Wait for the commit's validation on main
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read
+    steps:
+      - name: Find a successful Validate app run for this commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          started=$(date +%s)
+          while true; do
+            runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow validate-app.yml --event push --commit "$SHA" \
+                   --json databaseId,status,conclusion,url)
+            echo "$runs"
+            if [ "$(jq '[.[] | select(.conclusion == "success")] | length' <<<"$runs")" -gt 0 ]; then
+              echo "Validated on main."
+              exit 0
+            fi
+            pending=$(jq '[.[] | select(.status != "completed")] | length' <<<"$runs")
+            total=$(jq 'length' <<<"$runs")
+            elapsed=$(( $(date +%s) - started ))
+            if [ "$total" -gt 0 ] && [ "$pending" -eq 0 ]; then
+              echo "::error::Validate app failed for $SHA; fix it on main and release the next version."
+              exit 1
+            fi
+            if [ "$total" -eq 0 ] && [ "$elapsed" -gt 300 ]; then
+              echo "::error::No Validate app run for $SHA: push the release commit to main before tagging it."
+              exit 1
+            fi
+            sleep 30
+          done
+
+  metadata:
+    name: Validate release notes and scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.x"
+
+      - name: Validate tag, version and release notes
+        run: python Tools/app_release.py check "$GITHUB_REF_NAME" --require-notes
 
   release:
     name: Build IPA and create GitHub Release
-    needs: validate
+    needs: [validated, metadata]
     runs-on: macos-26
     timeout-minutes: 30
     permissions:

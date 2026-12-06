@@ -4,13 +4,6 @@ on:
   pull_request:
   push:
     branches: [main]
-  workflow_call:
-    inputs:
-      release_tag:
-        description: App version tag to validate, including completed release notes
-        type: string
-        required: false
-        default: ""
 
 permissions:
   contents: read
@@ -30,14 +23,7 @@ jobs:
           python-version: "3.x"
 
       - name: Validate app and dictionary metadata
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
-        run: |
-          if [ -n "$RELEASE_TAG" ]; then
-            python Tools/app_release.py check "$RELEASE_TAG" --require-notes
-          else
-            python Tools/app_release.py check
-          fi
+        run: python Tools/app_release.py check
 
       - name: Test release and dictionary tooling
         run: python -m unittest discover -s Tools/tests -v
@@ -114,11 +100,4 @@ jobs:
             test -only-testing:ReadlingTests
 
       - name: Build and verify unsigned Release IPA
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
-        run: |
-          if [ -n "$RELEASE_TAG" ]; then
-            python3 Tools/app_release.py build
-          else
-            python3 Tools/app_release.py build --allow-unreleased
-          fi
+        run: python3 Tools/app_release.py build --allow-unreleased
