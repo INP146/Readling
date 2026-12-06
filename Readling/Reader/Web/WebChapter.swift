@@ -272,8 +272,12 @@ final class WebChapter {
     /// The chapter's words as the page shows them (`readling.js`, `words`), once asked for.
     private var words: [NSRange]?
     var onEvent: ((WebChapter, WebChapterEvent) -> Void)?
-    /// Called each time the chapter has been laid out: when it loads, and when its style changes.
+    /// Called each time the chapter has been laid out: when it loads, when its style changes, and when it has
+    /// loaded again after its web content process ended.
     var onLaidOut: ((WebChapter) -> Void)?
+    /// Called when the chapter's web content process has ended and it is loading again (`contentProcessEnded`):
+    /// the page shows nothing, and knows no places, until it is laid out again.
+    var onReload: ((WebChapter) -> Void)?
 
     init(number: Int, book: WebBook, frame: CGRect) {
         self.number = number
@@ -294,8 +298,22 @@ final class WebChapter {
         waiting.forEach { $0(false) }
         onEvent = nil
         onLaidOut = nil
+        onReload = nil
         pool.unregister(self)
         pool.give(webView)
+    }
+
+    /// The web content process ended (`WebViewPool`): the chapter loads again, and once ready is laid out at its
+    /// style again, as when it first loaded. Until then the script can't be asked anything.
+    func contentProcessEnded() {
+        guard !closed, let source else { return }
+        isReady = false
+        pageCount = nil
+        shownPage = nil
+        words = nil
+        styleSerial += 1 // A layout asked of the ended page won't be reported.
+        webView.load(URLRequest(url: book.url(for: source)))
+        onReload?(self)
     }
 
     /// Whether a page that says it is ready is this chapter's: a web view passed on may still report its last page.
@@ -314,9 +332,10 @@ final class WebChapter {
         onEvent?(self, event)
     }
 
-    /// Runs the reader's script in the page and returns its (awaited) result; nil once closed.
+    /// Runs the reader's script in the page and returns its (awaited) result; nil once closed, and while the page
+    /// isn't ready: before it has loaded, or after its process ended.
     private func call(_ body: String, _ arguments: [String: Any] = [:]) async -> Any? {
-        guard !closed else { return nil }
+        guard !closed, isReady else { return nil }
         return await pool.call(webView, body, arguments)
     }
 
@@ -367,16 +386,18 @@ final class WebChapter {
         shownPage = page
     }
 
-    func page(of offset: Int) async -> Int {
-        await call("return readling.pageOf(offset)", ["offset": offset]) as? Int ?? 0
+    /// Places are nil when the page couldn't say (it isn't ready, or its process ended meanwhile): never a made-up
+    /// one, which would be saved as where reading is.
+    func page(of offset: Int) async -> Int? {
+        await call("return readling.pageOf(offset)", ["offset": offset]) as? Int
     }
 
-    func start(ofPage page: Int) async -> Int {
-        await call("return readling.pageStart(page)", ["page": page]) as? Int ?? 0
+    func start(ofPage page: Int) async -> Int? {
+        await call("return readling.pageStart(page)", ["page": page]) as? Int
     }
 
-    func offsetAtTop(inset: CGFloat) async -> Int {
-        await call("return readling.offsetAtTop(inset)", ["inset": inset]) as? Int ?? 0
+    func offsetAtTop(inset: CGFloat) async -> Int? {
+        await call("return readling.offsetAtTop(inset)", ["inset": inset]) as? Int
     }
 
     func scroll(to offset: Int, inset: CGFloat) async {
