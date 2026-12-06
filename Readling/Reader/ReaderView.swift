@@ -156,8 +156,9 @@ struct ReaderView: View {
             Color(uiColor: palette.paper).ignoresSafeArea()
             if let current {
                 surface(for: current)
-                    // The pager turns into neighbouring chapters itself, so only scrolling rebuilds per chapter.
-                    .id(pageTurn.isPaged ? pageTurn.rawValue : "\(current.id)|\(pageTurn.rawValue)")
+                    // The pager and the web chapters turn into neighbouring chapters themselves, so only scrolling
+                    // text rebuilds per chapter.
+                    .id(pageTurn.isPaged || webBook != nil ? pageTurn.rawValue : "\(current.id)|\(pageTurn.rawValue)")
                     .ignoresSafeArea()
             } else if let loadError {
                 ContentUnavailableView("无法打开这本书", systemImage: "exclamationmark.triangle", description: Text(loadError))
@@ -247,7 +248,7 @@ struct ReaderView: View {
                 BackdropRepresentable(backdrop: backdrop, palette: palette, version: backdropVersion)
                 WebScrollSurface(
                     book: webBook, chapterIndex: chapter, layout: layout, palette: palette, initialOffset: offset, jump: jump,
-                    marks: marks, lookingUp: lookup != nil, interactive: !chromeVisible,
+                    marks: marks, learningForms: learningForms, lookingUp: lookup != nil, interactive: !chromeVisible,
                     autoScrollSpeed: autoRunning ? Double(8 + 8 * autoSpeed) : nil,
                     onPosition: positionChanged,
                     onTapBlank: { tappedBlank() },
@@ -255,7 +256,12 @@ struct ReaderView: View {
                     onLookup: { show($0) },
                     onDeselect: { lookup = nil },
                     onReachEnd: { reachedChapterEnd() },
-                    onTurnChapter: { forward in go(to: chapter + (forward ? 1 : -1), atEnd: !forward) },
+                    onChapterTurn: { index in
+                        // The surface already shows the new chapter; its position report follows.
+                        lookup = nil
+                        chapter = index
+                        jump = nil
+                    },
                     onTapLink: { openLink($0) })
             }
         }

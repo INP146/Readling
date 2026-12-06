@@ -11,7 +11,8 @@
 @end
 
 /// EPUBs are read in web views: every page-turn mode opens the book, turns pages across chapters (also in fast bursts)
-/// and looks words up; scrolling does the same by scrolling, and looks up what a long press that slides on selects.
+/// and looks words up; scrolling does the same by scrolling, runs on into the chapters before and after, and looks up
+/// what a long press that slides on selects.
 @interface WebReaderUITests : XCTestCase
 @end
 
@@ -198,6 +199,25 @@
 - (XCUIElement *)chapter:(NSInteger)number {
     return [_app.webViews matchingPredicate:[NSPredicate predicateWithFormat:@"identifier == %@",
                                              [NSString stringWithFormat:@"chapter %ld", (long)number]]].firstMatch;
+}
+
+/// Scrolling runs on into the neighbouring chapters: pulled past a chapter's start, the one before it comes down (at
+/// its end), and pulled past that end, the chapter left comes back up.
+- (void)testScrollsOnIntoChapters {
+    [self openAliceScrollingAtChapter:2];
+    [[self point:0.5 y:0.35] pressForDuration:0.05 thenDragToCoordinate:[self point:0.5 y:0.75]];
+    XCTAssertTrue([[self chapter:2] waitForExistenceWithTimeout:4], @"pulling past the start didn't turn to the chapter before");
+    [NSThread sleepForTimeInterval:1];
+    [self screenshot:@"scroll-previous"];
+    XCTAssertFalse([self chapter:3].exists);
+    [[self point:0.5 y:0.75] pressForDuration:0.05 thenDragToCoordinate:[self point:0.5 y:0.35]];
+    XCTAssertTrue([[self chapter:3] waitForExistenceWithTimeout:4], @"pulling past the end didn't turn to the chapter after");
+    [NSThread sleepForTimeInterval:1];
+    [self screenshot:@"scroll-next"];
+    // The chapter turned to takes touches like any other.
+    [[self point:0.4 y:0.4] pressForDuration:0.9];
+    XCUIElement *card = [_app descendantsMatchingType:XCUIElementTypeAny][@"lookup-card"];
+    XCTAssertTrue([card waitForExistenceWithTimeout:4], @"no lookup card in the chapter scrolled on into");
 }
 
 /// A run of words is no dictionary entry: the card shows the stub engine's translation of them, as one line of words

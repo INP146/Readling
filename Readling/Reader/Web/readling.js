@@ -268,6 +268,11 @@
     window.scrollTo(0, Math.max(0, rect ? rect.top - inset : 0));
   }
 
+  /// Scroll mode: the chapter's last screen, as it shows above the chapter after it.
+  function scrollToEnd() {
+    window.scrollTo(0, document.scrollingElement.scrollHeight);
+  }
+
   // MARK: Marks
 
   function mark(name, spans) {
@@ -350,7 +355,7 @@
     document.getSelection().removeAllRanges();
   }
 
-  window.readling = { domText, configure, showPage, pageCount, pageOf, pageStart, offsetAtTop, scrollToOffset, mark, flash,
+  window.readling = { domText, configure, showPage, pageCount, pageOf, pageStart, offsetAtTop, scrollToOffset, scrollToEnd, mark, flash,
                       clearSelection, selectWordAt, setSelectable, rectAt, total: () => { index(); return total; } };
 
   const ready = () => post({ type: 'ready', href: location.href });
