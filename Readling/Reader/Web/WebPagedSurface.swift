@@ -21,8 +21,9 @@ struct WebPagedSurface: UIViewControllerRepresentable {
     var turn: PageTurn
     var initialOffset: Int
     var jump: JumpRequest?
-    /// Offsets of words still being learned in the chapter on screen, underlined.
-    var marks: [NSRange]
+    /// Forms of the words still being learned; every occurrence is underlined, in the chapter being read and in
+    /// its neighbours alike, so a page turned to across a chapter's end shows them from the start.
+    var learningForms: Set<String>
     var lookingUp: Bool
     var interactive: Bool
     var autoTurnInterval: Double?
@@ -155,9 +156,12 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
             for page in pages { page.backdrop.backdrop = value.backdrop; page.backdrop.refresh() }
         }
         if old.interactive != value.interactive { lives.values.forEach { $0.setSelectable(value.interactive) } }
-        if old.marks != value.marks, let web = lives[chapter] {
-            web.mark("readling-learning", value.marks)
-            refreshPictures(of: chapter)
+        if old.learningForms != value.learningForms {
+            for (number, web) in lives where web.pageCount != nil {
+                web.mark("readling-learning", marks(for: number))
+                refreshPictures(of: number)
+            }
+            requestBoundaryPictures()
         }
         if value.chapterIndex != chapter, renderedKey != nil {
             // Opened elsewhere by the contents or the progress bar; turns into a chapter report their own index first.
@@ -301,14 +305,18 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
     /// its boundary lands on get their pictures.
     private func laidOut(_ web: WebChapter) {
         guard lives[web.number] === web, let count = web.pageCount else { return }
-        if web.number == chapter {
-            web.mark("readling-learning", config.marks)
-            keepNeighbours()
-        }
+        web.mark("readling-learning", marks(for: web.number))
+        if web.number == chapter { keepNeighbours() }
         for page in pages where page.chapter == web.number { page.label(of: count) }
         requestBoundaryPictures()
         refreshNeighbours()
         render()
+    }
+
+    private func marks(for number: Int) -> [NSRange] {
+        guard !config.learningForms.isEmpty, config.book.chapters.indices.contains(number) else { return [] }
+        let text = config.book.chapters[number].text
+        return ReaderTextTools.markedRanges(in: text, words: ReadingSurface.englishWordRanges(in: text), forms: config.learningForms)
     }
 
     /// Keeps the chapters either side of the one being read loaded, and lets go of those further away: their web
@@ -516,7 +524,6 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
             chapter = page.chapter
             lastReported = nil
             config.onChapterTurn(page.chapter)
-            lives[chapter]?.mark("readling-learning", []) // The surface sends this chapter's marks next.
             keepNeighbours()
         }
         if livePage !== page { detachLive() }
@@ -660,6 +667,12 @@ final class WebPagerController: PageTurningController, UIGestureRecognizerDelega
         case .deselect:
             if livePage?.chapter == web.number { selection.gone() }
         case .link(let url):
+            // Under the card or the toolbars, and while pages turn, a link is a tap like any other.
+            guard !config.lookingUp, config.interactive else {
+                tapped(at: .zero, selected: false, in: web) // Closes them, wherever it landed.
+                return
+            }
+            guard !pagerBusy(tapping: true) else { return }
             if let path = BookSchemeHandler.path(of: url) {
                 config.onTapLink(path + (url.fragment.map { "#" + $0 } ?? ""))
             } else {

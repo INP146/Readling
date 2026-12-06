@@ -227,7 +227,7 @@ struct ReaderView: View {
         if pageTurn.isPaged {
             WebPagedSurface(
                 book: webBook, chapterIndex: chapter, layout: layout, palette: palette, backdrop: backdrop,
-                backdropVersion: backdropVersion, turn: pageTurn, initialOffset: offset, jump: jump, marks: marks,
+                backdropVersion: backdropVersion, turn: pageTurn, initialOffset: offset, jump: jump, learningForms: learningForms,
                 lookingUp: lookup != nil, interactive: !chromeVisible,
                 autoTurnInterval: autoRunning ? Double(34 - 3 * autoSpeed) : nil,
                 onPosition: positionChanged,
