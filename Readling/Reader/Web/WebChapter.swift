@@ -239,8 +239,8 @@ extension UIColor {
     }
 }
 
-/// One chapter loaded in a web view, which it borrows from the pool. Paged reading keeps one per chapter near the
-/// page being read; scrolling uses one.
+/// One chapter loaded in a web view, which it borrows from the pool. Paged and scrolling reading both keep one for
+/// the chapter being read and one for the chapter either side of it.
 @MainActor
 final class WebChapter {
     let number: Int
@@ -352,6 +352,11 @@ final class WebChapter {
 
     func scroll(to offset: Int, inset: CGFloat) async {
         _ = await call("readling.scrollToOffset(offset, inset)", ["offset": offset, "inset": inset])
+    }
+
+    /// Scroll mode: the chapter's last screen.
+    func scrollToEnd() async {
+        _ = await call("readling.scrollToEnd()")
     }
 
     func mark(_ name: String, _ ranges: [NSRange]) {

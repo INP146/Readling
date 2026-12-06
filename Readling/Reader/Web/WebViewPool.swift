@@ -86,7 +86,9 @@ final class WebViewPool: NSObject, WKScriptMessageHandler {
         let view = idle.popLast() ?? make()
         view.frame = frame
         view.alpha = 1
+        view.isUserInteractionEnabled = true
         view.accessibilityIdentifier = nil
+        view.accessibilityElementsHidden = false
         view.scrollView.bounces = false
         view.scrollView.alwaysBounceVertical = false
         view.scrollView.isScrollEnabled = true
