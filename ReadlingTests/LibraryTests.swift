@@ -546,6 +546,20 @@ struct ReadingSurfaceContractTests {
         #expect(BookSearch.search("  ", in: chapters).hits.isEmpty)
     }
 
+    @Test func searchMatchesAnyRunOfWhitespace() {
+        // An EPUB chapter keeps its source file's line breaks and indentation.
+        let text = "\n    Alice was tired of sitting by her sister\n      on the bank,\u{2028}and of having\tnothing to do."
+        let chapters = [ReaderChapter(id: "a", title: "A", text: text)]
+        let source = text as NSString
+        let phrase = BookSearch.search("sister on  the", in: chapters)
+        #expect(phrase.hits.map(\.offset) == [source.range(of: "sister").location])
+        #expect(String(phrase.hits[0].snippet.characters).contains("her sister on the bank, and of having nothing"))
+        #expect(BookSearch.search("bank, and", in: chapters).hits.map(\.offset) == [source.range(of: "bank").location])
+        #expect(BookSearch.search("having nothing", in: chapters).hits.count == 1)
+        #expect(BookSearch.search("alice", in: chapters).hits.map(\.offset) == [source.range(of: "Alice").location])
+        #expect(BookSearch.search("sisteron", in: chapters).hits.isEmpty)
+    }
+
     @Test func offsetsMapAcrossWhitespaceChanges() {
         let old = "One.\n\nTwo  words."
         let new = "One.\nTwo words."
