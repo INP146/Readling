@@ -201,6 +201,17 @@
                                              [NSString stringWithFormat:@"chapter %ld", (long)number]]].firstMatch;
 }
 
+/// The margins beside the text are part of the page, as they are for text chapters: a drag that starts there scrolls
+/// (on into the chapter before, here), and a tap there brings the toolbars up.
+- (void)testMarginsScrollAndTap {
+    [self openAliceScrollingAtChapter:2];
+    [[self point:0.015 y:0.35] pressForDuration:0.05 thenDragToCoordinate:[self point:0.015 y:0.75]];
+    XCTAssertTrue([[self chapter:2] waitForExistenceWithTimeout:4], @"a drag in the margin didn't scroll");
+    [NSThread sleepForTimeInterval:1];
+    [[self point:0.015 y:0.5] tap];
+    XCTAssertTrue([_app.buttons[@"reader-menu"] waitForExistenceWithTimeout:3], @"a tap in the margin didn't bring the toolbars up");
+}
+
 /// Scrolling runs on into the neighbouring chapters: pulled past a chapter's start, the one before it comes down (at
 /// its end), and pulled past that end, the chapter left comes back up.
 - (void)testScrollsOnIntoChapters {

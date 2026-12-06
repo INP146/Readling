@@ -152,7 +152,7 @@ extension WebViewPool {
     /// the flow or lay them out some other way (`body { overflow-x: hidden }` made every chapter one page) is reset.
     static let style = """
     :root { --rl-ink: #292D28; --rl-accent: #08785E; --rl-font: ui-serif; --rl-size: 20px; --rl-line: 1.32; --rl-para: 0.75em;
-            --rl-top: 0px; --rl-bottom: 0px; --rl-page: 100vw; }
+            --rl-top: 0px; --rl-bottom: 0px; --rl-left: 0px; --rl-right: 0px; --rl-page: 100vw; }
     html { -webkit-text-size-adjust: 100% !important; font-size: var(--rl-size) !important; background: transparent !important;
            -webkit-tap-highlight-color: transparent; }
     body { font-family: var(--rl-font) !important; font-size: 1rem !important; line-height: var(--rl-line) !important;
@@ -186,7 +186,7 @@ extension WebViewPool {
         max-height: 100vh !important; break-inside: avoid; object-fit: contain; }
     html.readling-scroll { height: auto !important; overflow-x: hidden !important; overflow-y: visible !important;
                            margin: 0 !important; padding: 0 !important; }
-    html.readling-scroll body { height: auto !important; margin: 0 !important; padding: var(--rl-top) 0 var(--rl-bottom) !important;
+    html.readling-scroll body { height: auto !important; margin: 0 !important; padding: var(--rl-top) var(--rl-right) var(--rl-bottom) var(--rl-left) !important;
                                 box-sizing: border-box !important; column-width: auto !important; }
     """
 }
@@ -202,9 +202,12 @@ struct WebChapterStyle: Equatable {
     var paged: Bool
     /// Paged: the width of one page; the web view is three pages wide (see `readling.js`).
     var pageWidth: CGFloat = 0
-    /// Scroll mode: room left at the top and bottom of the chapter.
+    /// Scroll mode: room left around the chapter. The web view fills the screen, so a finger in the margins scrolls
+    /// too; the margins are the page's own padding.
     var topInset: CGFloat = 0
     var bottomInset: CGFloat = 0
+    var leftInset: CGFloat = 0
+    var rightInset: CGFloat = 0
 
     var settings: [String: Any] {
         let size = ReaderTypography.pointSize(layout.fontSize)
@@ -225,6 +228,7 @@ struct WebChapterStyle: Equatable {
                 "--rl-ink": ink, "--rl-accent": accent, "--rl-font": font,
                 "--rl-size": "\(size)px", "--rl-line": "\(layout.lineSpacing)", "--rl-para": "\(layout.paragraphSpacing)em",
                 "--rl-top": "\(topInset)px", "--rl-bottom": "\(bottomInset)px",
+                "--rl-left": "\(leftInset)px", "--rl-right": "\(rightInset)px",
                 "--rl-page": paged && pageWidth > 0 ? "\(pageWidth)px" : "100vw",
             ],
         ]
