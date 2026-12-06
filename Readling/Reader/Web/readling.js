@@ -397,17 +397,29 @@
     const now = Date.now();
     const double = lastTap && now - lastTap.time < 400 && Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y) < 30;
     lastTap = double ? null : { time: now, x: event.clientX, y: event.clientY };
-    if (double) {
-      post({ type: 'doubletap' });
-      const word = wordAt(event.clientX, event.clientY);
-      if (word) {
-        const selection = document.getSelection();
-        selection.removeAllRanges();
-        selection.addRange(word.range);
-        return;
-      }
-    }
+    if (double && doubleTapped(event.clientX, event.clientY)) return;
     post({ type: 'tap', x: event.clientX, y: event.clientY, selected: !document.getSelection().isCollapsed });
+  }, true);
+
+  // Selects the word at a point for the second tap of a double tap; false if there is no word there.
+  function doubleTapped(x, y) {
+    post({ type: 'doubletap' });
+    const word = wordAt(x, y);
+    if (!word) return false;
+    const selection = document.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(word.range);
+    return true;
+  }
+
+  // WebKit usually takes the second tap itself (a page that can't zoom gets it as a double click, not a click), and the
+  // double click's own way of selecting the word scrolls it towards the middle of the view: it is selected here instead.
+  document.addEventListener('mousedown', (event) => { if (event.detail >= 2) event.preventDefault(); }, true);
+  document.addEventListener('dblclick', (event) => {
+    event.preventDefault();
+    lastTap = null;
+    if (event.target.closest && event.target.closest('a[href]')) return;
+    doubleTapped(event.clientX, event.clientY);
   }, true);
 
   // Selecting is looking up. Every change of the selection is reported; the app looks it up once the finger that

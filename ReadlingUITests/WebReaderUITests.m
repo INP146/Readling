@@ -283,4 +283,29 @@
     }
 }
 
+/// A double tap selects the word under it and looks it up, leaving the text where it was (WebKit's own way of
+/// selecting a double-clicked word scrolled it towards the middle of the view).
+- (void)testDoubleTapKeepsPlace {
+    [self openAliceScrollingAtChapter:2];
+    [_app.windows.firstMatch swipeUp];
+    [NSThread sleepForTimeInterval:1.5];
+    XCUIElementQuery *text = [[self chapter:3] descendantsMatchingType:XCUIElementTypeStaticText];
+    XCUIElement *mark = nil;
+    for (XCUIElement *element in text.allElementsBoundByIndex) {
+        if (element.frame.origin.y > 150 && element.label.length > 20) { mark = element; break; }
+    }
+    XCTAssertNotNil(mark);
+    CGRect before = mark.frame;
+    NSString *label = mark.label;
+    CGPoint word = [self at:0.3 y:0.2];
+    [self play:@[[self strokeFrom:word to:word at:0 duration:0.05], [self strokeFrom:word to:word at:0.2 duration:0.05]]];
+    XCUIElement *card = [_app descendantsMatchingType:XCUIElementTypeAny][@"lookup-card"];
+    BOOL shown = [card waitForExistenceWithTimeout:4];
+    [NSThread sleepForTimeInterval:0.5];
+    [self screenshot:@"scroll-doubletap"];
+    XCUIElement *again = [text matchingPredicate:[NSPredicate predicateWithFormat:@"label == %@", label]].firstMatch;
+    XCTAssertTrue(shown, @"no lookup card after a double tap");
+    XCTAssertEqualWithAccuracy(again.frame.origin.y, before.origin.y, 1, @"the text moved on a double tap");
+}
+
 @end
