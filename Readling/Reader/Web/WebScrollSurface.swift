@@ -41,7 +41,7 @@ struct WebScrollSurface: UIViewControllerRepresentable {
     static func dismantleUIViewController(_ controller: WebScrollController, coordinator: ()) { controller.close() }
 }
 
-final class WebScrollController: UIViewController, UIGestureRecognizerDelegate {
+final class WebScrollController: UIViewController {
     private var config: WebScrollSurface
     /// The chapter being read.
     private var chapter: Int
@@ -68,6 +68,8 @@ final class WebScrollController: UIViewController, UIGestureRecognizerDelegate {
     private let selection = WebSelectionLookup()
     private var observation: NSKeyValueObservation?
     private var report: Task<Void, Never>?
+    /// The page moved on while a report was on its way.
+    private var reportAgain = false
     private var lastReported: (chapter: Int, offset: Int, fraction: Double)?
     /// Where the pan's translation stood when the page reached the end being pulled past, and which end.
     private var pull: (translation: CGFloat, forward: Bool)?
@@ -97,26 +99,11 @@ final class WebScrollController: UIViewController, UIGestureRecognizerDelegate {
         view.accessibilityIdentifier = "reading-scroll"
         stage.clipsToBounds = true
         view.addSubview(stage)
-        // Taps on the text reach us from the page's script; this one hears those in the margins beside it.
-        let tap = UITapGestureRecognizer(target: self, action: #selector(tappedMargin(_:)))
-        tap.cancelsTouchesInView = false
-        tap.delegate = self
-        view.addGestureRecognizer(tap)
         selection.look = { [weak self] value in self?.config.onLookup(value) }
         selection.clear = { [weak self] in self?.config.onDeselect() }
         selection.unselect = { [weak self] in self?.web?.clearSelection() }
         view.addGestureRecognizer(selection.fingers)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in self.applyStyle() }
-    }
-
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        guard let webView = web?.webView else { return true }
-        return !webView.bounds.contains(touch.location(in: webView))
-    }
-
-    @objc private func tappedMargin(_ gesture: UITapGestureRecognizer) {
-        guard gesture.state == .ended, let web else { return }
-        handle(.tap(.zero, selected: false), from: web)
     }
 
     override func viewDidLayoutSubviews() {
@@ -134,17 +121,15 @@ final class WebScrollController: UIViewController, UIGestureRecognizerDelegate {
 
     private var insets: UIEdgeInsets { view.window?.safeAreaInsets ?? view.safeAreaInsets }
 
-    private var textFrame: CGRect {
-        let margin = CGFloat(config.layout.margin)
-        return CGRect(x: insets.left + margin, y: 0, width: max(1, view.bounds.width - insets.left - insets.right - margin * 2),
-                      height: view.bounds.height)
-    }
+    /// A chapter's web view fills the screen, as the text view of a text chapter does: a drag that starts in the
+    /// margins scrolls, and the scroll indicator runs down the screen's edge. The margins are the page's padding.
+    private var chapterFrame: CGRect { CGRect(origin: .zero, size: view.bounds.size) }
 
     private var topInset: CGFloat { insets.top + 28 }
 
     /// Each chapter a screen from the one before it, the one being read in the middle.
     private func place() {
-        let frame = textFrame
+        let frame = chapterFrame
         for (number, web) in lives {
             web.webView.frame = frame.offsetBy(dx: 0, dy: CGFloat(number - chapter) * stage.bounds.height)
         }
@@ -157,7 +142,7 @@ final class WebScrollController: UIViewController, UIGestureRecognizerDelegate {
         dropPull()
         selection.dismiss()
         observation = nil
-        report?.cancel()
+        cancelReport()
         lives.values.forEach(release)
         lives = [:]
         placed = []
@@ -171,7 +156,7 @@ final class WebScrollController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     private func load(_ number: Int) {
-        let web = WebChapter(number: number, book: config.book, frame: textFrame)
+        let web = WebChapter(number: number, book: config.book, frame: chapterFrame)
         let scroll = web.webView.scrollView
         scroll.bounces = true
         scroll.alwaysBounceVertical = true
@@ -200,7 +185,10 @@ final class WebScrollController: UIViewController, UIGestureRecognizerDelegate {
         web.webView.isUserInteractionEnabled = reading
         web.webView.accessibilityElementsHidden = !reading
         web.webView.accessibilityIdentifier = reading ? "chapter \(web.number + 1)" : nil
-        web.webView.scrollView.showsVerticalScrollIndicator = reading
+        let scroll = web.webView.scrollView
+        scroll.showsVerticalScrollIndicator = reading
+        scroll.verticalScrollIndicatorInsets = UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
+        scroll.scrollsToTop = reading // A tap on the status bar goes to one scroll view only.
     }
 
     /// A chapter is laid out (again): it goes to its place, the one being read where reading was, the next at its
@@ -260,7 +248,7 @@ final class WebScrollController: UIViewController, UIGestureRecognizerDelegate {
         selection.dismiss()
         blankTap.cancel()
         observation = nil
-        report?.cancel()
+        cancelReport()
         let left = chapter
         chapter = number
         placed.remove(number)
@@ -286,7 +274,9 @@ final class WebScrollController: UIViewController, UIGestureRecognizerDelegate {
         let theme = traits.userInterfaceStyle == .dark ? config.palette.night : config.palette.day
         let style = WebChapterStyle(layout: config.layout, ink: config.palette.ink.resolvedColor(with: traits).cssColor,
                                     accent: config.palette.accent.resolvedColor(with: traits).cssColor, isDark: theme.isDark, paged: false,
-                                    topInset: topInset, bottomInset: insets.bottom + 120)
+                                    topInset: topInset, bottomInset: insets.bottom + 120,
+                                    leftInset: insets.left + CGFloat(config.layout.margin),
+                                    rightInset: insets.right + CGFloat(config.layout.margin))
         guard force || style != self.style else { return }
         self.style = style
         // The chapters are laid out anew and go back to their places (`laidOut`).
@@ -334,7 +324,7 @@ final class WebScrollController: UIViewController, UIGestureRecognizerDelegate {
         selection.cancel()
         blankTap.cancel()
         observation = nil
-        report?.cancel()
+        cancelReport()
         lives.values.forEach(release)
         lives = [:]
         placed = []
@@ -374,14 +364,28 @@ final class WebScrollController: UIViewController, UIGestureRecognizerDelegate {
         reportSoon()
     }
 
-    private func reportSoon() {
+    private func cancelReport() {
         report?.cancel()
+        report = nil
+        reportAgain = false
+    }
+
+    /// Reports where reading is a moment from now, and again every moment while the page keeps moving (scrolling
+    /// by itself for minutes on end, when auto reading).
+    private func reportSoon() {
+        guard report == nil else { reportAgain = true; return }
         report = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
-            guard let self, !Task.isCancelled, self.opened, let web = self.web else { return }
+            guard let self, !Task.isCancelled else { return }
+            guard self.opened, let web = self.web else { self.report = nil; return }
             let number = web.number
             let offset = await web.offsetAtTop(inset: self.topInset)
             guard !Task.isCancelled, self.chapter == number, self.lives[number] === web else { return }
+            self.report = nil
+            if self.reportAgain {
+                self.reportAgain = false
+                self.reportSoon()
+            }
             self.anchor = offset
             let scroll = web.webView.scrollView
             let scrollable = self.maximumY(scroll) - self.minimumY(scroll)
